@@ -4,7 +4,8 @@ import {
   ArrowLeft, ArrowRight, BringToFront, Check, ChevronDown, ChevronLeft, ChevronRight, Circle, Copy, Download, Grid3x3, Image as ImageIcon,
   Magnet, Minus, MonitorUp, Hexagon, Scaling, Smartphone, Laptop, Eraser, ImageOff, Play, RefreshCw, Plus, QrCode, Redo2, SendToBack, Shapes, Square, Trash2, Type, Undo2, Shuffle, X,
   Send, FlipHorizontal2, FlipVertical2, Link2, AlignLeft, AlignCenter, AlignRight, Palette, Scissors,
-  Sparkles, Layers2, PenLine, CircleDot, RectangleHorizontal,
+  Sparkles, Layers2, PenLine, CircleDot, RectangleHorizontal, ChartColumn, ChartLine, Target, Ruler, History, BookmarkPlus,
+  AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, Shrink,
 } from 'lucide-react';
 import { useApp, useHelperFocus } from '../App.jsx';
 import { api } from '../api.js';
@@ -16,8 +17,9 @@ import IconPicker from '../components/IconPicker.jsx';
 import LibraryPicker from '../components/LibraryPicker.jsx';
 import Popover, { PopList } from '../components/Popover.jsx';
 import { applyBrandAll, applyMap, contrast, norm, shuffleMap } from './shuffle.js';
-import { ACCENTS, ARROWS, MORE_BASIC, DEVICE_ASPECT, KINDS, PATTERNS, RESIZE_TARGETS, SHAPES, STROKED, TEXT_STYLES, THICK, shapeIcon, resizeDesign, blankPage, cohesive, loadAssets, onColor, page as newPage, renderPage, shape as newShape, svgColors, text as newText, uid } from './model.js';
-import { snapMove } from './snap.js';
+import { ACCENTS, ARROWS, MORE_BASIC, DEVICE_ASPECT, KINDS, PATTERNS, RESIZE_TARGETS, SHAPES, STROKED, TEXT_STYLES, THICK, shapeIcon, resizeDesign, blankPage, cohesive, loadAssets, onColor, page as newPage, renderPage, shape as newShape, svgColors, text as newText, uid, attendanceChart, givingChart, chart as newChart } from './model.js';
+import { alignBoxes, distributeBoxes, snapMove } from './snap.js';
+import { ChartFields, Rulers, SaveTemplate, VersionHistory } from './EditorExtras.jsx';
 import PhotoEdits from './PhotoEdits.jsx';
 import Layers, { label as layerLabel } from './Layers.jsx';
 import Toggle from '../components/Toggle.jsx';
@@ -88,6 +90,12 @@ export default function DesignEditor({ id, onClose }) {
   const [guides, setGuides] = useState([]);
   const [snap, setSnap] = useState(true);
   const [grid, setGrid] = useState(false);
+  // Shift-click picks more than one item to line up, space evenly, move or delete together.
+  const [picked, setPicked] = useState([]);
+  const [rulers, setRulersState] = useState(() => localStorage.getItem('cs-rulers') === '1');
+  const setRulers = (on) => { setRulersState(on); localStorage.setItem('cs-rulers', on ? '1' : '0'); };
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
   const [picker, setPicker] = useState(null);
   const [erasing, setErasing] = useState(null); // library path of the picture being cleared
   const [cutting, setCutting] = useState(null); // library path of the picture to cut subjects out of
@@ -226,6 +234,14 @@ export default function DesignEditor({ id, onClose }) {
   }, []);
 
   const item = pg?.items.find((x) => x.id === sel) || null;
+  useEffect(() => { if (!sel) setPicked([]); }, [sel]);
+  const group = picked.length > 1 ? picked.filter((gid) => pg?.items.some((x) => x.id === gid)) : [];
+  /** Move several items by the same amount. */
+  const moveItems = (ids, dx, dy, opts) => update((d) => { for (const it of d.pages[pi].items) if (ids.includes(it.id)) { it.x = +(it.x + dx).toFixed(4); it.y = +(it.y + dy).toFixed(4); } return d; }, opts);
+  const applyMoves = (ids, moves) => update((d) => { ids.forEach((gid, i) => { const it = d.pages[pi].items.find((x) => x.id === gid); if (it) { it.x = +(it.x + moves[i].dx).toFixed(4); it.y = +(it.y + moves[i].dy).toFixed(4); } }); return d; });
+  const groupBoxes = () => group.map((gid) => boxes.current[gid]).filter(Boolean);
+  const alignGroup = (where) => { const bx = groupBoxes(); if (bx.length === group.length) applyMoves(group, alignBoxes(bx, where)); };
+  const distributeGroup = (axis) => { const bx = groupBoxes(); if (bx.length === group.length && bx.length > 2) applyMoves(group, distributeBoxes(bx, axis)); };
   swapDocRef.current = doc;
   /** Note a color or font change. A drag of the color picker is one change: from where it started to where it ends. */
   function noteChange(kind, from, to) {
@@ -334,7 +350,7 @@ export default function DesignEditor({ id, onClose }) {
     update((d) => { Object.assign(d.pages[pi], p); return d; }, opts);
   };
   const addItem = (it) => { update((d) => { d.pages[pi].items.push(it); return d; }); setSel(it.id); };
-  const removeItem = () => { if (!sel) return; update((d) => { d.pages[pi].items = d.pages[pi].items.filter((x) => x.id !== sel); return d; }); setSel(null); };
+  const removeItem = () => { if (!sel) return; const gone = group.length ? group : [sel]; update((d) => { d.pages[pi].items = d.pages[pi].items.filter((x) => !gone.includes(x.id)); return d; }); setSel(null); };
   const duplicateItem = () => { if (!item) return; const c = { ...clone(item), id: uid(), x: Math.min(0.95, item.x + 0.03), y: Math.min(0.95, item.y + 0.03) }; addItem(c); };
   const reorder = (dir) => update((d) => {
     const list = d.pages[pi].items; const k = list.findIndex((x) => x.id === sel); if (k < 0) return d;
@@ -361,6 +377,22 @@ export default function DesignEditor({ id, onClose }) {
     const p = frac(e); const it = hit(p);
     setEditing(null);
     if (!it) { setSel(null); return; }
+    if (e.shiftKey) {
+      const cur = group.length ? group : sel ? [sel] : [];
+      const next = cur.includes(it.id) ? cur.filter((x) => x !== it.id) : [...cur, it.id];
+      setPicked(next.length > 1 ? next : []);
+      setSel(next.length ? (next.includes(it.id) ? it.id : next[next.length - 1]) : null);
+      return;
+    }
+    if (group.includes(it.id)) {
+      setSel(it.id);
+      const bx = groupBoxes();
+      drag.current = { pending: doc, mode: 'group', ids: group, start: p, origs: group.map((gid) => { const x = pg.items.find((i) => i.id === gid); return { x: x.x, y: x.y }; }),
+        box: { x0: Math.min(...bx.map((q) => q.x0)), x1: Math.max(...bx.map((q) => q.x1)), y0: Math.min(...bx.map((q) => q.y0)), y1: Math.max(...bx.map((q) => q.y1)) } };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+    setPicked([]);
     setSel(it.id);
     drag.current = { pending: doc, mode: 'move', id: it.id, start: p, orig: { ...it }, box: { ...boxes.current[it.id] } };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -377,15 +409,19 @@ export default function DesignEditor({ id, onClose }) {
     const p = frac(e);
     const { orig, box } = d;
     const th = 7 / dispW; const thy = 7 / dispH;
-    if (d.mode === 'move') {
+    if (d.mode === 'move' || d.mode === 'group') {
       let dx = p.x - d.start.x; let dy = p.y - d.start.y;
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       const moved = { x0: box.x0 + dx, x1: box.x1 + dx, y0: box.y0 + dy, y1: box.y1 + dy };
-      const others = pg.items.filter((x) => x.id !== d.id).map((x) => boxes.current[x.id]).filter(Boolean);
-      const s = snap || grid ? snapMove(moved, others, { thresholdX: th, thresholdY: thy, grid: grid ? 1 / 12 : 0, aspect: doc.size.w / doc.size.h, items: snap }) : { dx: 0, dy: 0, guides: [] };
+      const mine = d.mode === 'group' ? d.ids : [d.id];
+      const others = pg.items.filter((x) => !mine.includes(x.id)).map((x) => boxes.current[x.id]).filter(Boolean);
+      const lines = rulers ? doc.guides : null;
+      const s = snap || grid || lines ? snapMove(moved, others, { thresholdX: th, thresholdY: thy, grid: grid ? 1 / 12 : 0, aspect: doc.size.w / doc.size.h, items: snap, lines }) : { dx: 0, dy: 0, guides: [] };
       if (e.altKey) { s.dx = 0; s.dy = 0; s.guides = []; }
       setGuides(s.guides);
-      update((dd) => { const it = dd.pages[pi].items.find((x) => x.id === d.id); it.x = +(orig.x + dx + s.dx).toFixed(4); it.y = +(orig.y + dy + s.dy).toFixed(4); return dd; }, { record: false });
+      if (d.mode === 'group') {
+        update((dd) => { d.ids.forEach((gid, i) => { const it = dd.pages[pi].items.find((x) => x.id === gid); if (it) { it.x = +(d.origs[i].x + dx + s.dx).toFixed(4); it.y = +(d.origs[i].y + dy + s.dy).toFixed(4); } }); return dd; }, { record: false });
+      } else update((dd) => { const it = dd.pages[pi].items.find((x) => x.id === d.id); it.x = +(orig.x + dx + s.dx).toFixed(4); it.y = +(orig.y + dy + s.dy).toFixed(4); return dd; }, { record: false });
       return;
     }
     const x0 = box.x0; const y0 = box.y0;
@@ -395,15 +431,21 @@ export default function DesignEditor({ id, onClose }) {
         const w = Math.max(0.03, p.x - x0); it.w = +w.toFixed(4); it.x = +(x0 + w / 2).toFixed(4);
       } else if (d.mode === 'w') {
         const x1 = box.x1; const w = Math.max(0.03, x1 - p.x); it.w = +w.toFixed(4); it.x = +(x1 - w / 2).toFixed(4);
-      } else if (d.mode === 's' && it.type === 'shape') {
+      } else if (d.mode === 's' && (it.type === 'shape' || it.type === 'chart')) {
         const h = Math.max(0.003, p.y - y0); it.h = +h.toFixed(4); it.y = +(y0 + h / 2).toFixed(4);
+      } else if (d.mode === 's' && it.type === 'text' && it.fitH > 0) {
+        const h = Math.max(0.02, p.y - y0); it.fitH = +h.toFixed(4); it.y = +(y0 + h / 2).toFixed(4);
       } else if (d.mode === 'se') {
         if (it.type === 'shape' && DEVICE_ASPECT[it.shape]) {
           const w = Math.max(0.05, p.x - x0); const h = (w * doc.size.w) / doc.size.h / DEVICE_ASPECT[it.shape];
           it.w = +w.toFixed(4); it.h = +h.toFixed(4); it.x = +(x0 + w / 2).toFixed(4); it.y = +(y0 + h / 2).toFixed(4);
-        } else if (it.type === 'shape') {
+        } else if (it.type === 'shape' || it.type === 'chart') {
           const w = Math.max(0.01, p.x - x0); const h = Math.max(0.003, p.y - y0);
           it.w = +w.toFixed(4); it.h = +h.toFixed(4); it.x = +(x0 + w / 2).toFixed(4); it.y = +(y0 + h / 2).toFixed(4);
+        } else if (it.type === 'text' && it.fitH > 0) {
+          // A fitted text's box is sized freely; the text shrinks to fit it, up to the size that's set.
+          const w = Math.max(0.03, p.x - x0); const h = Math.max(0.02, p.y - y0);
+          it.w = +w.toFixed(4); it.fitH = +h.toFixed(4); it.x = +(x0 + w / 2).toFixed(4); it.y = +(y0 + h / 2).toFixed(4);
         } else {
           const f = Math.max(0.1, (p.x - x0) / (box.x1 - x0));
           it.w = +(orig.w * f).toFixed(4); it.x = +(x0 + it.w / 2).toFixed(4);
@@ -465,7 +507,7 @@ export default function DesignEditor({ id, onClose }) {
       if (e.key === 'Enter' && item.type === 'text') { e.preventDefault(); setEditing(item.id); }
       const step = (e.shiftKey ? 10 : 1);
       const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-      if (mv) { e.preventDefault(); setItem({ x: +(item.x + mv[0] / doc.size.w).toFixed(4), y: +(item.y + mv[1] / doc.size.h).toFixed(4) }); }
+      if (mv) { e.preventDefault(); if (group.length) moveItems(group, mv[0] / doc.size.w, mv[1] / doc.size.h); else setItem({ x: +(item.x + mv[0] / doc.size.w).toFixed(4), y: +(item.y + mv[1] / doc.size.h).toFixed(4) }); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -537,6 +579,20 @@ export default function DesignEditor({ id, onClose }) {
   }, [show != null, consoleOpen]);
   const livePending = show && doc && JSON.stringify([doc.pages[show.index], doc.palette, doc.tint]) !== JSON.stringify([show.doc.pages[show.index], show.doc.palette, show.doc.tint]);
 
+  // A small cover picture of the first page.
+  const coverImage = async () => {
+    try { const c = document.createElement('canvas'); await loadAssets(doc.pages[0], cache.current); renderPage(c, doc, doc.pages[0], 360 / doc.size.w, cache.current); return c.toDataURL('image/jpeg', 0.82); } catch { return null; }
+  };
+  // Bring back an earlier version. How it is now is kept as a version first, and Undo also puts it back.
+  const restoreVersion = async (v) => {
+    try {
+      const { design } = await api.get(`/api/designs/${doc.id}/versions/${encodeURIComponent(v)}`);
+      await api.post(`/api/designs/${doc.id}/versions`, { design: { ...doc, thumb: await coverImage() }, name: 'Before restoring' });
+      update(() => ({ ...design, id: doc.id, name: doc.name }));
+      setSel(null); setPi(0); setHistoryOpen(false);
+      toast({ text: 'Earlier version restored. Undo puts it back.' });
+    } catch (e) { toast({ kind: 'error', text: e.message }); }
+  };
   const runExport = async (format) => {
     setExportOpen(false);
     setBusy('Exporting…');
@@ -572,6 +628,20 @@ export default function DesignEditor({ id, onClose }) {
           <span className="rt-sep" />
           <button className={`rt-btn ${snap ? 'on' : ''}`} title="Snap to page center, edges and other items (hold Option to skip)" aria-label="Smart guides" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet size={16} /></button>
           <button className={`rt-btn ${grid ? 'on' : ''}`} title="Show and snap to a grid" aria-label="Grid" aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid3x3 size={16} /></button>
+          <button className={`rt-btn ${rulers ? 'on' : ''}`} title="Rulers and guides. Drag from a ruler to add a guide." aria-label="Rulers" aria-pressed={rulers} onClick={() => setRulers(!rulers)}><Ruler size={16} /></button>
+          <span className="rt-sep" />
+          <span style={{ position: 'relative' }}>
+            <button className="rt-btn" data-pop-trigger title="Version history" aria-label="Version history" onClick={() => setHistoryOpen(!historyOpen)}><History size={16} /></button>
+            <Popover open={historyOpen} onClose={() => setHistoryOpen(false)} align="right" width={340}>
+              {historyOpen && <VersionHistory doc={doc} onRestore={restoreVersion} />}
+            </Popover>
+          </span>
+          <span style={{ position: 'relative' }}>
+            <button className="rt-btn" data-pop-trigger title="Save as a template" aria-label="Save as a template" onClick={() => setTplOpen(!tplOpen)}><BookmarkPlus size={16} /></button>
+            <Popover open={tplOpen} onClose={() => setTplOpen(false)} align="right" width={280}>
+              {tplOpen && <SaveTemplate doc={doc} thumb={coverImage} onDone={(n) => { setTplOpen(false); toast({ text: `Saved “${n}” to My templates.` }); }} />}
+            </Popover>
+          </span>
         </div>
         <div style={{ position: 'relative' }}>
           <button className="btn sm" data-pop-trigger onClick={() => setResizeOpen(!resizeOpen)}><Scaling size={14} />Resize</button>
@@ -693,6 +763,12 @@ export default function DesignEditor({ id, onClose }) {
             <button className="btn sm" title="Search over 25,000 icons and shapes" onClick={() => setIconsOpen(true)}><Sparkles size={13} />Icons</button>
             <button className="btn sm" onClick={() => addItem({ id: uid(), type: 'qr', url: 'https://', x: 0.5, y: 0.7, w: 0.22, color: onColor(fill) })}><QrCode size={13} />QR code</button>
           </div>
+          <span className="eyebrow">Charts</span>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button className="btn sm" onClick={() => addItem(attendanceChart({ color: colors[1], color2: onColor(fill), textColor: onColor(fill), font: brand.body, h: 0.4 * Math.min(1, doc.size.w / doc.size.h) }))}><ChartColumn size={13} />Attendance</button>
+            <button className="btn sm" onClick={() => addItem(givingChart({ color: colors[1], color2: onColor(fill), textColor: onColor(fill), font: brand.body, h: 0.16 * Math.min(1, doc.size.w / doc.size.h) }))}><Target size={13} />Giving goal</button>
+            <button className="btn sm" onClick={() => addItem(newChart({ chart: 'line', data: [['Jan', 40], ['Feb', 52], ['Mar', 49], ['Apr', 63], ['May', 70]].map(([label, value]) => ({ label, value })), color: colors[1], color2: onColor(fill), textColor: onColor(fill), font: brand.body, h: 0.4 * Math.min(1, doc.size.w / doc.size.h) }))}><ChartLine size={13} />Trend line</button>
+          </div>
         </aside>
 
         {/* canvas */}
@@ -735,14 +811,15 @@ export default function DesignEditor({ id, onClose }) {
               <div className="dz-overlay" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
                 onDoubleClick={(e) => { const it = hit(frac(e)); if (it?.type === 'text') { setSel(it.id); setEditing(it.id); } }}>
                 {grid && <div className="dz-grid" style={{ backgroundSize: `${dispW / 12}px ${dispW / 12}px` }} />}
-                {guides.map((g, k) => (
-                  <i key={k} className={`dz-guide ${g.axis} ${g.center ? 'center' : ''}`} style={g.axis === 'x' ? { left: g.at * dispW } : { top: g.at * dispH }} />
-                ))}
-                {b && !editing && (
+                {guides.map((g, k) => (g.gap
+                  ? <i key={k} className={`dz-gap ${g.gap}`} style={g.gap === 'x' ? { left: g.from * dispW, width: (g.to - g.from) * dispW, top: g.at * dispH } : { top: g.from * dispH, height: (g.to - g.from) * dispH, left: g.at * dispW }} />
+                  : <i key={k} className={`dz-guide ${g.axis} ${g.center ? 'center' : ''}`} style={g.axis === 'x' ? { left: g.at * dispW } : { top: g.at * dispH }} />))}
+                {group.map((gid) => { const q = boxes.current[gid]; return q ? <div key={gid} className="dz-sel group" style={{ left: q.x0 * dispW, top: q.y0 * dispH, width: (q.x1 - q.x0) * dispW, height: (q.y1 - q.y0) * dispH }} /> : null; })}
+                {b && !editing && !group.length && (
                   <div className="dz-sel" style={{ left: b.x0 * dispW, top: b.y0 * dispH, width: (b.x1 - b.x0) * dispW, height: (b.y1 - b.y0) * dispH }}>
                     {item?.type !== 'image' && item?.type !== 'qr' && !DEVICE_ASPECT[item?.shape] && <i className="h w" onPointerDown={(e) => startResize(e, 'w')} />}
                     {item?.type !== 'image' && item?.type !== 'qr' && !DEVICE_ASPECT[item?.shape] && <i className="h e" onPointerDown={(e) => startResize(e, 'e')} />}
-                    {item?.type === 'shape' && !DEVICE_ASPECT[item?.shape] && <i className="h s" onPointerDown={(e) => startResize(e, 's')} />}
+                    {((item?.type === 'shape' && !DEVICE_ASPECT[item?.shape]) || item?.type === 'chart' || (item?.type === 'text' && item.fitH > 0)) && <i className="h s" onPointerDown={(e) => startResize(e, 's')} />}
                     <i className="h se" onPointerDown={(e) => startResize(e, 'se')} />
                   </div>
                 )}
@@ -757,13 +834,14 @@ export default function DesignEditor({ id, onClose }) {
                     onPointerDown={(e) => e.stopPropagation()}
                     style={{
                       left: b.x0 * dispW, top: b.y0 * dispH, width: (b.x1 - b.x0) * dispW, minHeight: (b.y1 - b.y0) * dispH,
-                      font: `${item.italic ? 'italic ' : ''}${item.weight} ${item.size * (dispW / doc.size.w)}px '${item.font}'`,
+                      font: `${item.italic ? 'italic ' : ''}${item.weight} ${(b.size || item.size) * (dispW / doc.size.w)}px '${item.font}'`,
                       lineHeight: item.lh || 1.15, color: item.color, textAlign: item.align, letterSpacing: `${(item.letter || 0) * (dispW / doc.size.w)}px`,
                       textTransform: item.upper ? 'uppercase' : 'none', opacity: item.opacity ?? 1,
                     }}
                   />
                 )}
               </div>
+              {rulers && <Rulers doc={doc} dispW={dispW} dispH={dispH} onChange={(gl) => update((d) => { d.guides = gl; return d; })} />}
             </div>
           </div>
           {/* pages */}
@@ -790,9 +868,34 @@ export default function DesignEditor({ id, onClose }) {
 
         {/* inspector */}
         <aside className="dz-side glass stack dz-inspector">
-          {item ? (
+          {group.length > 1 ? (
             <>
-              <div className="row between"><span className="eyebrow">{{ text: 'Text', shape: 'Shape', image: 'Image', qr: 'QR code' }[item.type]}</span>
+              <div className="row between"><span className="eyebrow">{group.length} items</span>
+                <button className="rt-btn" aria-label="Done" title="Done (Esc)" onClick={() => setSel(null)}><X size={15} /></button></div>
+              <span className="hint">Shift-click an item to add it or take it out. Drag any of them to move them all.</span>
+              <span className="field-label">Line them up</span>
+              <div className="dz-align">
+                <button title="Align left edges" aria-label="Align left edges" onClick={() => alignGroup('left')}><AlignStartVertical size={16} /></button>
+                <button title="Align centers across" aria-label="Align centers across" onClick={() => alignGroup('hcenter')}><AlignCenterVertical size={16} /></button>
+                <button title="Align right edges" aria-label="Align right edges" onClick={() => alignGroup('right')}><AlignEndVertical size={16} /></button>
+                <button title="Align top edges" aria-label="Align top edges" onClick={() => alignGroup('top')}><AlignStartHorizontal size={16} /></button>
+                <button title="Align middles" aria-label="Align middles" onClick={() => alignGroup('vcenter')}><AlignCenterHorizontal size={16} /></button>
+                <button title="Align bottom edges" aria-label="Align bottom edges" onClick={() => alignGroup('bottom')}><AlignEndHorizontal size={16} /></button>
+              </div>
+              <span className="field-label">Space evenly</span>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button className="btn sm" disabled={group.length < 3} title={group.length < 3 ? 'Pick three or more items' : 'Same gap between each, left to right'} onClick={() => distributeGroup('x')}><AlignHorizontalDistributeCenter size={13} />Across</button>
+                <button className="btn sm" disabled={group.length < 3} title={group.length < 3 ? 'Pick three or more items' : 'Same gap between each, top to bottom'} onClick={() => distributeGroup('y')}><AlignVerticalDistributeCenter size={13} />Up and down</button>
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button className="btn sm ghost danger" onClick={removeItem}><Trash2 size={13} />Delete {group.length}</button>
+              </div>
+              <hr className="hairline" />
+              <Layers items={pg.items} sel={sel} onSelect={(lid) => { setPicked([]); setSel(lid); }} onUnlink={(lid) => { unlinkItem(lid); toast({ text: 'Unlinked. This piece now moves on its own.' }); }} onMove={(from, to) => update((d) => { const list = d.pages[pi].items; const [x] = list.splice(from, 1); list.splice(to, 0, x); return d; })} onDelete={(lid) => { update((d) => { d.pages[pi].items = d.pages[pi].items.filter((x) => x.id !== lid); return d; }); setPicked((pk) => pk.filter((x) => x !== lid)); }} />
+            </>
+          ) : item ? (
+            <>
+              <div className="row between"><span className="eyebrow">{{ text: 'Text', shape: 'Shape', image: 'Image', qr: 'QR code', chart: 'Chart' }[item.type]}</span>
                 <button className="rt-btn" aria-label="Done" title="Done (Esc)" onClick={() => setSel(null)}><X size={15} /></button></div>
               {item.type === 'text' && (
                 <>
@@ -815,6 +918,10 @@ export default function DesignEditor({ id, onClose }) {
                     <label className="field">Spacing · {item.letter || 0}<input type="range" min="-4" max="20" value={item.letter || 0} onChange={(e) => setItem({ letter: Number(e.target.value) }, { record: false })} /></label>
                     <label className="field">Line height · {(item.lh || 1.15).toFixed(2)}<input type="range" min="0.8" max="2" step="0.05" value={item.lh || 1.15} onChange={(e) => setItem({ lh: Number(e.target.value) }, { record: false })} /></label>
                   </div>
+                  <Toggle checked={item.fitH > 0} disabled={Boolean(item.fx?.circles)} icon={Shrink} label="Shrink to fit its box" small
+                    title={item.fx?.circles ? 'Not for circled letters' : 'The text gets smaller when it runs out of room, never bigger than its size'}
+                    onChange={(e) => setItem(e.target.checked ? { fitH: +Math.min(1, b ? b.y1 - b.y0 : 0.2).toFixed(4) } : { fitH: undefined })} />
+                  {item.fitH > 0 && <span className="hint">{b?.size && b.size < item.size ? `Shown at ${Math.round(b.size)} to fit. ` : ''}Drag the box's bottom edge to change how much room it has.</span>}
                   <TextStyle item={item} colors={swatches} onChange={(fx, opts) => setItem({ fx }, opts)} />
                 </>
               )}
@@ -901,6 +1008,7 @@ export default function DesignEditor({ id, onClose }) {
               {item.type === 'image' && item.fx && <SubjectFx fx={item.fx} colors={swatches} onChange={(fx) => setItem({ fx }, { record: false })} />}
               {item.type === 'image' && !/\.svg$/i.test(item.rel) && <PhotoEdits value={item.adjust} colors={swatches} onChange={(adjust) => setItem({ adjust }, { record: false })} />}
               {item.type === 'image' && /\.svg$/i.test(item.rel) && <SvgColors item={item} cache={cache.current} swatches={swatches} onChange={(recolor) => setItem({ recolor }, { record: false })} />}
+              {item.type === 'chart' && <ChartFields item={item} swatches={swatches} families={families} onChange={setItem} opacityField={opacityField} />}
               {item.type === 'qr' && <QrFields key={item.id} item={item} colors={swatches} site={config.churchInfo?.website} onChange={setItem} opacityField={opacityField} />}
               <hr className="hairline" />
               <span className="eyebrow">Arrange</span>
@@ -912,6 +1020,7 @@ export default function DesignEditor({ id, onClose }) {
                 <button title="Center up and down" aria-label="Center up and down" onClick={() => alignTo('vcenter')}><AlignCenterHorizontal size={16} /></button>
                 <button title="Align bottom" aria-label="Align bottom" onClick={() => alignTo('bottom')}><AlignEndHorizontal size={16} /></button>
               </div>
+              <span className="hint">Shift-click more items to line them up or space them evenly.</span>
               <div className="row wrap" style={{ gap: 6 }}>
                 <button className="btn sm" onClick={() => reorder('front')}><BringToFront size={13} />To front</button>
                 <button className="btn sm" onClick={() => reorder('back')}><SendToBack size={13} />To back</button>

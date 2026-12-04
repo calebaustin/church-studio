@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { layoutCaption, layoutCardText, layoutHook } from '../textLayout.js';
 import { captionEvents, activeCaption } from '../captions.js';
 
 const rgba = (hex = '#ffffff', a = 1) => {
@@ -50,77 +51,119 @@ const Handles = ({ onPlace, theme, prefix }) => (
   </>
 );
 
-/** The on-screen hook, styled by the caption theme. In the editor: drag to move, side to resize, corner to scale. */
-function Hook({ theme, font, scale, text, onPlace }) {
-  const shape = theme.hookShape || 'pill';
-  const pos = theme.hookY ?? 0.13;
-  const style = {
-    top: `${pos * 100}%`, transform: 'translate(-50%, -50%)', fontFamily: font?.css, fontWeight: 700,
-    fontSize: `${(theme.hookSize ?? 58) * scale}px`, color: theme.hookColor || '#11141C',
-    background: shape === 'none' ? 'transparent' : rgba(theme.hookBg || '#FFFFFF', theme.hookBgOpacity ?? 0.94),
-    borderRadius: shape === 'pill' ? '999px' : shape === 'box' ? '0.15em' : 0,
-    textTransform: theme.hookUppercase ? 'uppercase' : 'none',
-    textShadow: shape === 'none' ? '0 2px 6px rgba(0,0,0,.6)' : 'none',
-    maxWidth: `${(theme.hookWidth ?? 0.8) * 100}%`, width: 'max-content', whiteSpace: 'normal', textAlign: 'center',
-  };
+/** Re-measure when web fonts finish loading, so the layout uses the real font. */
+function useFontsReady() {
+  const [, setN] = useState(0);
+  useEffect(() => {
+    const f = document.fonts; if (!f) return undefined;
+    const bump = () => setN((n) => n + 1);
+    f.ready.then(bump); f.addEventListener?.('loadingdone', bump);
+    return () => f.removeEventListener?.('loadingdone', bump);
+  }, []);
+}
+/** The layer's size in the preview (the frame the export's 1080 x 1920 maps onto). */
+function useLayerSize(ref, frameWidth, frameHeight) {
+  const [size, setSize] = useState(null);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return undefined;
+    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const ro = new ResizeObserver(read); ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  const w = size?.w || frameWidth || 0;
+  return { W: w, H: size?.h || frameHeight || w * (16 / 9) };
+}
+
+/** The on-screen hook, drawn exactly as the export draws it. In the editor: drag to move, side to resize, corner to scale. */
+function Hook({ theme, font, text, onPlace, W, H }) {
+  const L = layoutHook(theme, text, font, W, H);
+  const k = L.k;
+  const wrapW = W * (theme.hookWidth || 0.8);
+  const shape = L.shape;
   return (
-    <div data-place="hook" className={`hookbar ${onPlace ? 'hook-drag placing' : ''}`} style={style}
+    <div data-place="hook" className={`hook-wrap ${onPlace ? 'hook-drag placing' : ''}`}
+      style={{ left: (W - wrapW) / 2, width: wrapW, top: L.box.y, height: L.box.h }}
       onPointerDown={(e) => startDrag(e, onPlace, 'hook-move', theme)} title={onPlace ? 'Drag to move the hook' : undefined}>
-      {text}
+      <div className="exact-box" style={{ left: L.box.x - (W - wrapW) / 2, top: 0, width: L.box.w, height: L.box.h, borderRadius: shape === 'none' ? 0 : L.radius,
+        background: shape === 'none' ? 'transparent' : rgba(theme.hookBg || '#FFFFFF', theme.hookBgOpacity ?? 0.94) }}>
+        {L.lines.map((l, i) => (
+          <span key={i} className="exact-word" style={{ left: l.x, top: l.y, font: L.fs, lineHeight: `${L.asc + L.desc}px`, height: L.asc + L.desc, color: theme.hookColor || '#11141C',
+            ...(shape === 'none' ? { WebkitTextStroke: `${8 * k}px rgba(0,0,0,${200 / 255})`, paintOrder: 'stroke fill' } : {}) }}>{l.text}</span>
+        ))}
+      </div>
       {onPlace && <Handles onPlace={onPlace} theme={theme} prefix="hook" />}
     </div>
   );
 }
 
-export default function CaptionOverlay({ theme, font, hookFont, words, t, frameWidth, frameHeight, hook, showHook, editing = null, onPlace }) {
-  const events = useMemo(() => captionEvents(words, Number(theme.words || 3), Number(theme.maxChars || 22), Boolean(theme.sentences)), [words, theme.words, theme.maxChars, theme.sentences]);
-  const ev = activeCaption(events, t);
-  const scale = (frameHeight ? Math.min(frameWidth, frameHeight) : frameWidth) / 1080;
-  const box = theme.highlight === 'box';
-  const pill = theme.highlight === 'pill';
-  const left = theme.align === 'left';
-  const right = theme.align === 'right';
-  // The anchor edge stays put as lines are added: bottom grows upward, top downward, middle both ways.
-  const anchor = theme.anchor || 'middle';
-  const maxW = (theme.maxWidth ?? 0.86) * 100;
+/** One caption state, drawn exactly as the export draws it (same wrap, padding, line spacing and anchor). */
+function Caption({ theme, font, toks, wi, W, H, editing, onPlace, placeholder }) {
+  const L = layoutCaption(theme, toks, wi, font, W, H);
+  const k = L.k;
+  const mw = theme.maxWidth ?? 0.86;
+  const wrapL = W * (1 - mw) / 2; const wrapW = W * mw;
   const color = rgba(theme.color, theme.colorOpacity ?? 1);
   const active = rgba(theme.active, theme.activeOpacity ?? 1);
   const future = rgba(theme.future || theme.color, theme.futureOpacity ?? theme.colorOpacity ?? 1);
-  const style = {
-    top: `${(theme.position ?? 0.68) * 100}%`,
-    transform: anchor === 'bottom' ? 'translateY(-100%)' : anchor === 'top' ? 'none' : 'translateY(-50%)',
-    left: `${(100 - maxW) / 2}%`, right: `${(100 - maxW) / 2}%`,
-    fontFamily: font?.css || 'system-ui',
-    fontWeight: font?.weight || 800,
-    fontStyle: font?.italic ? 'italic' : 'normal',
-    fontSize: `${(theme.size || 78) * scale}px`,
-    lineHeight: theme.lineHeight ?? 1.12,
-    WebkitTextStroke: box || pill || !theme.outline ? '0' : `${theme.outline * 2 * scale}px ${rgba(theme.outlineColor, theme.outlineOpacity ?? 1)}`,
-    textShadow: !box && !pill && theme.shadow ? `0 ${6 * scale}px ${10 * scale}px rgba(0,0,0,${theme.shadow})` : pill && theme.shadow ? `0 ${3 * scale}px ${8 * scale}px rgba(0,0,0,${theme.shadow * 0.8})` : 'none',
-    textTransform: theme.uppercase ? 'uppercase' : 'none',
-    wordSpacing: pill ? `${22 * scale}px` : undefined,
-  };
+  const boxColor = rgba(theme.boxColor || '#FFFFFF', theme.boxOpacity ?? 0.92);
+  const stroke = !L.boxed && !L.pill && L.outline > 0 ? { WebkitTextStroke: `${L.outline * 2}px ${rgba(theme.outlineColor || '#000000', theme.outlineOpacity ?? 1)}`, paintOrder: 'stroke fill' } : {};
+  // The export blurs a copy of the words (10 px at 1080) and drops it 6 px; a CSS drop shadow blur is twice that radius.
+  const shadow = !L.boxed && !L.pill && L.shadow > 0 ? `drop-shadow(0 ${6 * k}px ${10 * k}px rgba(0,0,0,${L.shadow}))` : undefined;
   return (
-    <div className="cap-layer">
-      {hook && showHook && <Hook theme={theme} font={hookFont || font} scale={scale} text={hook} onPlace={editing === 'hook' ? onPlace : null} />}
-      {(ev || editing === 'captions') && (
-        <div data-place="captions" className={`cap ${box ? 'box' : ''} ${left ? 'left' : ''} ${right ? 'right' : ''} ${editing === 'captions' ? 'placing' : ''}`} style={style}
-          onPointerDown={editing === 'captions' ? (e) => startDrag(e, onPlace, 'cap-move', theme) : undefined} title={editing === 'captions' ? 'Drag to move the captions' : undefined}>
-          <span className="inner" style={box ? { background: rgba(theme.boxColor, theme.boxOpacity ?? 0.92) } : undefined}>
-            {!ev && <span className="w" style={{ color, opacity: 0.6 }}>Captions show here</span>}
-            {ev && ev.group.map((w, i) => {
-              const isActive = i === ev.wi;
-              const c = isActive ? active : i < ev.wi ? color : future;
-              return (
-                <span key={i}>
-                  <span className={`w ${pill && isActive ? 'pill' : ''}`} style={{ color: c, background: pill && isActive ? rgba(theme.boxColor, theme.boxOpacity ?? 0.92) : undefined }}>{w.w}</span>
-                  {i < ev.group.length - 1 ? ' ' : ''}
-                </span>
-              );
-            })}
+    <div data-place="captions" className={`cap-wrap ${editing ? 'placing' : ''}`} style={{ left: wrapL, width: wrapW, top: L.box.y, height: L.box.h }}
+      onPointerDown={editing ? (e) => startDrag(e, onPlace, 'cap-move', theme) : undefined} title={editing ? 'Drag to move the captions' : undefined}>
+      <div className="exact-box" style={{ left: L.box.x - wrapL, top: 0, width: L.box.w, height: L.box.h, filter: shadow, opacity: placeholder ? 0.6 : 1 }}>
+        {L.boxed && <i className="exact-shape" style={{ left: L.pad * 0.4, top: L.pad * 0.4, width: L.box.w - L.pad * 0.8, height: L.box.h - L.pad * 0.8, borderRadius: 18 * k, background: boxColor }} />}
+        {L.words.map((w, i) => (
+          <span key={`b${i}`}>
+            {L.pill && w.state === 'active' && <i className="exact-shape" style={{ left: w.x - 14 * k, top: w.y + L.lineH * 0.04, width: w.w + 28 * k, height: L.lineH * 0.92, borderRadius: 12 * k, background: boxColor }} />}
+            {L.boxed && w.state === 'active' && <i className="exact-shape" style={{ left: w.x - 8 * k, top: w.y + 2, width: w.w + 16 * k, height: L.lineH - 4, borderRadius: 10 * k, background: rgba(theme.active || '#000000', 40 / 255) }} />}
+            <span className="exact-word" style={{ left: w.x, top: w.y, font: L.fs, lineHeight: `${L.asc + L.desc}px`, height: L.asc + L.desc, ...stroke,
+              color: w.state === 'active' ? active : w.state === 'past' ? color : future }}>{w.text}</span>
           </span>
-          {editing === 'captions' && <Handles onPlace={onPlace} theme={theme} prefix="cap" />}
+        ))}
+      </div>
+      {editing && <Handles onPlace={onPlace} theme={theme} prefix="cap" />}
+    </div>
+  );
+}
+
+/** A card's own words (like a verse), drawn exactly as the export draws them. */
+export function CardTextOverlay({ theme, font, text, frameWidth, frameHeight }) {
+  const ref = useRef(null);
+  useFontsReady();
+  const { W, H } = useLayerSize(ref, frameWidth, frameHeight);
+  const L = W ? layoutCardText(theme, text, font, W, H) : null;
+  const k = L?.k || 1;
+  return (
+    <div className="cap-layer" ref={ref}>
+      {L && (
+        <div className="exact-box" style={{ left: L.box.x, top: L.box.y, width: L.box.w, height: L.box.h }}>
+          {L.lines.map((l, i) => (
+            <span key={i}>
+              <span className="exact-word" style={{ left: l.x + 2 * k, top: l.y + 3 * k, font: L.fs, lineHeight: `${L.asc + L.desc}px`, height: L.asc + L.desc, color: 'rgba(var(--shade-rgb), .35)' }}>{l.text}</span>
+              <span className="exact-word" style={{ left: l.x, top: l.y, font: L.fs, lineHeight: `${L.asc + L.desc}px`, height: L.asc + L.desc, color: theme.color || '#FFFFFF' }}>{l.text}</span>
+            </span>
+          ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+export default function CaptionOverlay({ theme, font, hookFont, words, t, frameWidth, frameHeight, hook, showHook, editing = null, onPlace }) {
+  const ref = useRef(null);
+  useFontsReady();
+  const { W, H } = useLayerSize(ref, frameWidth, frameHeight);
+  const events = useMemo(() => captionEvents(words, Number(theme.words || 3), Number(theme.maxChars || 22), Boolean(theme.sentences)), [words, theme.words, theme.maxChars, theme.sentences]);
+  const ev = activeCaption(events, t);
+  return (
+    <div className="cap-layer" ref={ref}>
+      {W > 0 && hook && showHook && <Hook theme={theme} font={hookFont || font} text={hook} onPlace={editing === 'hook' ? onPlace : null} W={W} H={H} />}
+      {W > 0 && (ev || editing === 'captions') && (
+        <Caption theme={theme} font={font} W={W} H={H} editing={editing === 'captions'} onPlace={onPlace}
+          toks={ev ? ev.group.map((w) => w.w) : ['Captions', 'show', 'here']} wi={ev ? ev.wi : -1} placeholder={!ev} />
       )}
     </div>
   );

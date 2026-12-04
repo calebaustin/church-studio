@@ -1,13 +1,14 @@
 // The layers on a page, front to back. Click one to select it; drag to change what's in front.
 import { useEffect, useState } from 'react';
 import { shapeLabel } from './model.js';
-import { Eraser, GripVertical, Image as ImageIcon, Link2, Link2Off, QrCode, Shapes, Trash2, Type } from 'lucide-react';
+import { ChartColumn, Eraser, GripVertical, Image as ImageIcon, Link2, Link2Off, QrCode, Shapes, Trash2, Type } from 'lucide-react';
 
-const ICON = { text: Type, shape: Shapes, image: ImageIcon, qr: QrCode };
+const ICON = { text: Type, shape: Shapes, image: ImageIcon, qr: QrCode, chart: ChartColumn };
 export const label = (it) => {
   if (it.type === 'text') return it.text.replace(/\s+/g, ' ').slice(0, 32) || 'Text';
   if (it.type === 'image') return (it.rel || 'Image').split('/').pop().replace(/\.[a-z0-9]+$/i, '');
   if (it.type === 'qr') return 'QR code';
+  if (it.type === 'chart') return { bar: 'Bar chart', line: 'Line chart', progress: 'Goal bar', donut: 'Goal ring' }[it.chart] || 'Chart';
   if (it.erase) return `Eraser${it.depth > 0 ? ` (${it.depth} under it)` : ''}`;
   if (it.frame || it.photo) return it.photo ? 'Photo' : 'Photo spot';
   return { rect: 'Rectangle', ellipse: 'Circle', hexagon: 'Hexagon', arch: 'Arch', blob: 'Blob', wave: 'Wavy frame', scallop: 'Badge', burst: 'Starburst', window: 'Window card', iphone: 'iPhone', macbook: 'MacBook' }[it.shape] || shapeLabel(it.shape);

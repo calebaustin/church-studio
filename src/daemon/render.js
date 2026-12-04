@@ -24,12 +24,14 @@ export function keepSegments(words, clip, { maxPause = clip?.pauseMax ?? 0.45, p
   // pauses around cut words go too and the clip jumps straight to the next word (no little gaps of air).
   // Keep the tail of the last kept word and the start of the next one so neither sounds clipped.
   const TAIL = 0.12; const LEAD = 0.06;
+  // Trim nudges: seconds added to where a kept run of words starts (s) or ends (e), keyed by the word's index.
+  const nS = (w) => Number(clip.nudge?.s?.[w?.i]) || 0; const nE = (w) => Number(clip.nudge?.e?.[w?.i]) || 0;
   for (let k = 0; k < inClip.length; k++) {
     if (!cut.has(inClip[k].i)) continue;
     let j = k; while (j + 1 < inClip.length && cut.has(inClip[j + 1].i)) j++;
     const prev = inClip[k - 1]; const next = inClip[j + 1];
-    const from = prev ? Math.min(prev.end + TAIL, inClip[k].start) - clip.start : 0; // at the clip's start: cut from 0
-    const to = next ? Math.max(next.start - LEAD, inClip[j].end) - clip.start : clip.end - clip.start; // at its end: cut to the end
+    const from = prev ? Math.min(prev.end + TAIL, inClip[k].start) + nE(prev) - clip.start : 0; // at the clip's start: cut from 0
+    const to = next ? Math.max(next.start - LEAD, inClip[j].end) + nS(next) - clip.start : clip.end - clip.start; // at its end: cut to the end
     cuts.push([from, to]);
     k = j;
   }
@@ -39,8 +41,8 @@ export function keepSegments(words, clip, { maxPause = clip?.pauseMax ?? 0.45, p
       if (f.end <= clip.start || f.start >= clip.end) continue;
       const prev = [...inClip].reverse().find((w) => w.end <= f.start + 0.01 && !cut.has(w.i));
       const next = inClip.find((w) => w.start >= f.end - 0.01 && !cut.has(w.i));
-      const from = prev ? Math.min(prev.end + TAIL, f.start) : f.start;
-      const to = next ? Math.max(next.start - LEAD, f.end) : f.end;
+      const from = prev ? Math.min(prev.end + TAIL, f.start) + nE(prev) : f.start;
+      const to = next ? Math.max(next.start - LEAD, f.end) + nS(next) : f.end;
       cuts.push([from - clip.start, to - clip.start]);
     }
   }
@@ -48,7 +50,7 @@ export function keepSegments(words, clip, { maxPause = clip?.pauseMax ?? 0.45, p
     const kept = inClip.filter((w) => !cut.has(w.i));
     for (let k = 1; k < kept.length; k++) {
       const gap = kept[k].start - kept[k - 1].end;
-      if (gap > maxPause) cuts.push([kept[k - 1].end - clip.start + pad, kept[k].start - clip.start - pad]);
+      if (gap > maxPause) cuts.push([kept[k - 1].end - clip.start + pad + nE(kept[k - 1]), kept[k].start - clip.start - pad + nS(kept[k])]);
     }
   }
   if (!cuts.length) return null;

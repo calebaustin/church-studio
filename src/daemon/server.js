@@ -728,6 +728,13 @@ route('GET', '/api/designs', async () => {
 route('GET', '/api/designs/:id', async ({ id }) => { const d = await designs.getDesign(id); if (!d) throw new HttpError(404, 'Design not found'); return { design: d }; });
 route('PUT', '/api/designs/:id', async ({ id }, b) => ({ design: await designs.saveDesign(id, b) }));
 route('DELETE', '/api/designs/:id', async ({ id }) => { await designs.deleteDesign(id); return { ok: true }; });
+route('GET', '/api/designs/:id/versions', async ({ id }) => ({ versions: await designs.listVersions(id) }));
+route('GET', '/api/designs/:id/versions/:v', async ({ id, v }) => { try { return { design: await designs.getVersion(id, v) }; } catch (e) { throw new HttpError(404, e.message); } });
+route('POST', '/api/designs/:id/versions', async ({ id }, b) => { try { return { versions: await designs.saveVersion(id, b.design || null, b.name || '') }; } catch (e) { throw new HttpError(400, e.message); } });
+route('GET', '/api/design-templates', async () => ({ templates: await designs.listTemplates() }));
+route('GET', '/api/design-templates/:id', async ({ id }) => { try { return { template: await designs.getTemplate(id) }; } catch (e) { throw new HttpError(404, e.message); } });
+route('POST', '/api/design-templates', async (_p, b) => { try { return { template: await designs.saveTemplate(b) }; } catch (e) { throw new HttpError(400, e.message); } });
+route('DELETE', '/api/design-templates/:id', async ({ id }) => { await designs.deleteTemplate(id); return { ok: true }; });
 route('GET', '/api/outline/:id', async ({ id }) => { try { return { outline: await writing.outline(id) }; } catch (e) { throw new HttpError(400, e.message); } });
 // Export every page of a design into the brand library (Graphics/<name>/), or one file (PDF, PPTX).
 route('POST', '/api/designs/export', async (_p, b) => {

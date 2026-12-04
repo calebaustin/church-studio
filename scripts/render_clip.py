@@ -710,7 +710,7 @@ class CardBackground:
         if self.type == "motion" and self.motion == "bokeh":
             for i in range(7):  # soft lights rising slowly
                 x = (i * 0.37 + 0.11) % 1.0
-                y = 1.1 - ((t * 0.025 + i * 0.19) % 1.3)
+                y = 1.25 - ((t * 0.025 + i * 0.19) % 1.6)  # starts and ends fully off the card
                 base = self._blob(base, x, y, 0.07 + 0.03 * (i % 3), c2, 0.35)
         out = cv2.resize(np.clip(base, 0, 255).astype(np.uint8), (self.W, self.H), interpolation=cv2.INTER_CUBIC)
         if self.type == "pattern" or (moving and self.motion == "scroll"):
@@ -734,8 +734,10 @@ class CardBackground:
                 for xx in range(-step * 2 + off, self.W, step * 2):
                     cv2.rectangle(ov, (xx, 0), (xx + step, self.H), col, -1)
             else:
-                for yy in range(step // 2 - step * 2 + off, self.H, step):
-                    for xx in range(step // 2 - step * 2 + off + (step // 2 if (yy // step) % 2 else 0), self.W, step):
+                # Offset every other row by its place in the grid (not by where it is on screen), so the
+                # rows never swap offsets as they slide and the loop has no jump.
+                for r, yy in enumerate(range(step // 2 - step * 2 + off, self.H, step)):
+                    for xx in range(step // 2 - step * 2 + off + (step // 2 if r % 2 else 0), self.W, step):
                         cv2.circle(ov, (xx, yy), max(2, step // 9), col, -1, cv2.LINE_AA)
             out = cv2.addWeighted(ov, 0.35, out, 0.65, 0)
         if self.dim > 0:

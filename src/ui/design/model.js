@@ -266,7 +266,7 @@ const rgba = (hex, a) => { const [r, g, b] = hex2rgb(hex || '#000000'); return `
 /** Draws one text item with its style. Returns its box as page fractions. */
 function drawText(ctx, it, W, H, k, hidden) {
   const fx = it.fx || {};
-  const size = it.size * k;
+  let size = it.size * k;
   ctx.font = `${it.italic ? 'italic ' : ''}${it.weight || 600} ${size}px ${fontCss(it.font)}`;
   const color = it.color || '#FFFFFF';
   const boxW = it.w * W; const left = it.x * W - boxW / 2; const align = it.align || 'center';
@@ -275,6 +275,9 @@ function drawText(ctx, it, W, H, k, hidden) {
   if (fx.circles) return drawCircledText(ctx, it, fx.circles, str, size, color, boxW, left, lineX, W, H, hidden);
 
   ctx.textBaseline = 'middle';
+  // Auto-fit: the text shrinks (never grows) until it fits its box. The size you set stays as it is.
+  const fitSize = it.fitH > 0 ? fitTextSize(ctx, it, str, k, boxW, it.fitH * H) : size;
+  if (fitSize !== size) { size = fitSize; ctx.font = `${it.italic ? 'italic ' : ''}${it.weight || 600} ${size}px ${fontCss(it.font)}`; }
   if ('letterSpacing' in ctx) ctx.letterSpacing = `${(it.letter || 0) * k}px`;
   const lines = wrap(ctx, str, boxW);
   const lh = size * (it.lh || 1.15);
@@ -305,7 +308,29 @@ function drawText(ctx, it, W, H, k, hidden) {
     if (!ol?.hollow) { ctx.fillStyle = color; lines.forEach((l, i) => ctx.fillText(l, tx, ys[i])); }
     shadowOff();
   }
-  return { x0: left / W, x1: (left + boxW) / W, y0: top / H, y1: (top + h) / H };
+  // A fitted text's box is the box it fits in, so it can be moved and sized by that box.
+  const bh = it.fitH > 0 ? Math.max(h, it.fitH * H) : h;
+  return { x0: left / W, x1: (left + boxW) / W, y0: (it.y * H - bh / 2) / H, y1: (it.y * H + bh / 2) / H, size: +(size / k).toFixed(1) };
+}
+
+/**
+ * The largest size, up to the one set, at which the text fits a box: every line within the width (no word
+ * cut in two) and all lines within the height. Measured with the same font and wrapping the page is drawn with.
+ */
+function fitTextSize(ctx, it, str, k, boxW, boxH) {
+  const fontAt = (s) => `${it.italic ? 'italic ' : ''}${it.weight || 600} ${s}px ${fontCss(it.font)}`;
+  const fits = (s) => {
+    ctx.font = fontAt(s);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(it.letter || 0) * k}px`;
+    const lines = wrap(ctx, str, boxW);
+    if (lines.some((l) => ctx.measureText(l).width > boxW + 0.5)) return false;
+    return Math.max(1, lines.length) * s * (it.lh || 1.15) <= boxH + 0.5;
+  };
+  const max = it.size * k; const min = Math.max(1, 6 * k);
+  if (fits(max)) return max;
+  let lo = min; let hi = max;
+  for (let n = 0; n < 18 && hi - lo > 0.25 * k; n++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+  return lo;
 }
 
 /** The shape behind a text: one per line, or one around the whole block. */
@@ -800,6 +825,7 @@ function drawDevice(ctx, it, x, y, w, h, cache, placeholders) {
 export async function loadAssets(pg, cache) {
   // Fonts a canvas uses aren't fetched until something asks for them: ask for each one first.
   const fonts = new Set(pg.items.filter((i) => i.type === 'text').map((i) => `${i.italic ? 'italic ' : ''}${i.weight || 600} 64px ${fontCss(i.font)}`));
+  for (const i of pg.items) if (i.type === 'chart') for (const wt of [600, 700, 800]) fonts.add(`${wt} 64px ${fontCss(i.font)}`);
   await Promise.all([...fonts].map((f) => (document.fonts?.load ? document.fonts.load(f).catch(() => null) : null)));
   const need = [...(pg.bg?.type === 'image' && pg.bg.image ? [pg.bg.image] : []), ...pg.items.filter((i) => i.type === 'image').map((i) => i.rel),
     ...pg.items.filter((i) => i.type === 'shape' && i.photo).map((i) => i.photo)];
@@ -828,6 +854,86 @@ function roundRect(ctx, x, y, w, h, r) {
  * Draw a page. Returns each item's box in page fractions {x0, y0, x1, y1}, used for selection,
  * snapping and inline editing. `skip` hides one item (while it is edited in place).
  */
+
+// ---------------------------------------------------------------- charts
+// A chart item: { type: 'chart', chart: 'bar' | 'line' | 'progress' | 'donut', x, y, w, h,
+//   data: [{ label, value }] (bar, line), value and goal (progress, donut), prefix ('$'), suffix,
+//   color (bars, line, fill), color2 (track, goal line), textColor, font, values (show numbers) }
+export const CHARTS = [['bar', 'Bars'], ['line', 'Line'], ['progress', 'Goal bar'], ['donut', 'Goal ring']];
+export const chartNumber = (it, n) => `${it.prefix || ''}${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })}${it.suffix || ''}`;
+export const chart = (p) => ({ id: uid(), type: 'chart', chart: 'bar', x: 0.5, y: 0.55, w: 0.8, h: 0.4, data: [], color: '#2B7F5F', color2: '#FFFFFF', textColor: '#FFFFFF', values: true, opacity: 1, ...p });
+export function attendanceChart(p) {
+  const d = new Date(); d.setDate(d.getDate() - d.getDay()); // the last Sunday
+  const weeks = Array.from({ length: 6 }, (_, i) => { const x = new Date(d); x.setDate(d.getDate() - (5 - i) * 7); return x.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); });
+  return chart({ chart: 'bar', data: weeks.map((label, i) => ({ label, value: [182, 176, 195, 201, 188, 214][i] })), ...p });
+}
+export const givingChart = (p) => chart({ chart: 'progress', value: 12400, goal: 20000, prefix: '$', h: 0.16, ...p });
+
+function drawChart(ctx, it, W, H, k) {
+  const w = it.w * W; const h = it.h * H; const x = it.x * W - w / 2; const y = it.y * H - h / 2;
+  const color = it.color || '#2B7F5F'; const track = it.color2 || '#FFFFFF'; const ink = it.textColor || '#FFFFFF';
+  const font = (s, weight = 600) => `${weight} ${Math.max(1, s)}px ${fontCss(it.font)}`;
+  ctx.textBaseline = 'middle';
+  if (it.chart === 'progress' || it.chart === 'donut') {
+    const goal = Math.max(0, Number(it.goal) || 0); const val = Math.max(0, Number(it.value) || 0);
+    const f = goal > 0 ? Math.min(1, val / goal) : 0;
+    const pct = goal > 0 ? Math.round((val / goal) * 100) : 0;
+    if (it.chart === 'progress') {
+      const tH = Math.min(h * 0.5, w * 0.12); const ts = Math.min(h * 0.28, w * 0.06);
+      const by = y + (it.values !== false ? 0 : (h - tH) / 2);
+      ctx.fillStyle = rgba(track, 0.25); roundRect(ctx, x, by, w, tH, tH / 2); ctx.fill();
+      if (f > 0) { ctx.fillStyle = color; roundRect(ctx, x, by, Math.max(tH, w * f), tH, tH / 2); ctx.fill(); }
+      if (it.values !== false) {
+        ctx.fillStyle = ink; ctx.font = font(ts, 700); ctx.textAlign = 'left';
+        ctx.fillText(`${chartNumber(it, val)} of ${chartNumber(it, goal)}`, x, by + tH + (h - tH) / 2);
+        ctx.textAlign = 'right'; ctx.fillText(`${pct}%`, x + w, by + tH + (h - tH) / 2);
+      }
+    } else {
+      const r = Math.min(w, h) / 2; const cx = x + w / 2; const cy = y + h / 2; const lw = r * 0.22;
+      ctx.lineWidth = lw; ctx.lineCap = 'round';
+      ctx.strokeStyle = rgba(track, 0.25); ctx.beginPath(); ctx.arc(cx, cy, r - lw / 2, 0, Math.PI * 2); ctx.stroke();
+      if (f > 0) { ctx.strokeStyle = color; ctx.beginPath(); ctx.arc(cx, cy, r - lw / 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke(); }
+      if (it.values !== false) {
+        ctx.fillStyle = ink; ctx.textAlign = 'center';
+        ctx.font = font(r * 0.42, 800); ctx.fillText(`${pct}%`, cx, cy - r * 0.08);
+        ctx.font = font(r * 0.13, 600); ctx.fillText(`of ${chartNumber(it, goal)}`, cx, cy + r * 0.26);
+      }
+    }
+    return;
+  }
+  const data = (it.data || []).filter((d) => d && Number.isFinite(Number(d.value)));
+  if (!data.length) { ctx.strokeStyle = rgba(ink, 0.4); ctx.setLineDash([6 * k, 6 * k]); ctx.lineWidth = 2 * k; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]); return; }
+  const n = data.length; const slot = w / n;
+  const ls = Math.min(h * 0.07, slot * 0.28); // label size
+  const top = y + (it.values !== false ? ls * 1.8 : ls * 0.4); const base = y + h - ls * 1.9;
+  const goal = Number(it.goal) || 0;
+  const max = Math.max(...data.map((d) => Number(d.value)), goal, 1);
+  const yAt = (v) => base - (Math.max(0, v) / max) * (base - top);
+  ctx.fillStyle = ink; ctx.font = font(ls, 600); ctx.textAlign = 'center';
+  data.forEach((d, i) => ctx.fillText(String(d.label ?? ''), x + slot * (i + 0.5), y + h - ls * 0.8));
+  if (it.chart === 'line') {
+    const pts = data.map((d, i) => [x + slot * (i + 0.5), yAt(Number(d.value))]);
+    ctx.fillStyle = rgba(color, 0.18); ctx.beginPath(); ctx.moveTo(pts[0][0], base); pts.forEach(([px, py]) => ctx.lineTo(px, py)); ctx.lineTo(pts[n - 1][0], base); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = Math.max(2 * k, ls * 0.22); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.stroke();
+    ctx.fillStyle = color; pts.forEach(([px, py]) => { ctx.beginPath(); ctx.arc(px, py, ls * 0.32, 0, Math.PI * 2); ctx.fill(); });
+    if (it.values !== false) { ctx.fillStyle = ink; ctx.font = font(ls, 700); data.forEach((d, i) => ctx.fillText(chartNumber(it, d.value), pts[i][0], pts[i][1] - ls * 1.1)); }
+  } else {
+    const bw = slot * 0.62; const r = Math.min(bw * 0.18, 18 * k);
+    data.forEach((d, i) => {
+      const bx = x + slot * (i + 0.5) - bw / 2; const by = yAt(Number(d.value));
+      ctx.fillStyle = color; roundRect(ctx, bx, by, bw, Math.max(0.5, base - by), r); ctx.fill();
+      if (it.values !== false) { ctx.fillStyle = ink; ctx.font = font(ls, 700); ctx.fillText(chartNumber(it, d.value), bx + bw / 2, by - ls * 0.9); }
+    });
+  }
+  if (goal > 0) {
+    const gy = yAt(goal);
+    ctx.strokeStyle = rgba(track, 0.8); ctx.lineWidth = Math.max(1.5 * k, ls * 0.12); ctx.setLineDash([ls * 0.5, ls * 0.4]);
+    ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = ink; ctx.font = font(ls * 0.85, 700); ctx.textAlign = 'right'; ctx.fillText(`Goal ${chartNumber(it, goal)}`, x + w, gy - ls * 0.7);
+  }
+}
+
 export function renderPage(canvas, doc, pg, scale, cache, { skip, placeholders = true } = {}) {
   const W = Math.max(1, Math.round(doc.size.w * scale)); const H = Math.max(1, Math.round(doc.size.h * scale));
   if (canvas.width !== W) canvas.width = W;
@@ -891,6 +997,9 @@ export function renderPage(canvas, doc, pg, scale, cache, { skip, placeholders =
       boxes[it.id] = { x0: x / W, x1: (x + w) / W, y0: y / H, y1: (y + h) / H };
     } else if (it.type === 'text') {
       boxes[it.id] = drawText(ctx, it, W, H, k, it.id === skip);
+    } else if (it.type === 'chart') {
+      drawChart(ctx, it, W, H, k);
+      boxes[it.id] = { x0: it.x - it.w / 2, x1: it.x + it.w / 2, y0: it.y - it.h / 2, y1: it.y + it.h / 2 };
     }
     ctx.restore();
     if (sheet && it.erase && it.depth > 0) { main.drawImage(sheet, 0, 0); sheet = null; ctx = main; }

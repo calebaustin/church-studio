@@ -263,38 +263,65 @@ ipcMain.handle('web-logout', async (_e, platform) => {
 ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = '' } = {}) => {
   const s = SITES[platform];
   if (!s || !file || !fs.existsSync(file)) return { ok: false, error: 'That video isn’t on this Mac anymore. Export it again.' };
-  if (caption) clipboard.writeText(caption);
-  const w = webWindow(platform, s.upload, `Post to ${s.name} · Church Studio`);
+  // YouTube: many people manage the church's channel from their own Google account, so sign in and pick the
+  // channel first, and only then open the upload page. Channels keep their own default description, so only
+  // the title is copied.
+  const yt = platform === 'youtube';
+  const copied = yt ? (title || String(caption).split('\n')[0] || '') : caption;
+  if (copied) clipboard.writeText(copied);
+  const w = webWindow(platform, yt ? 'https://www.youtube.com/channel_switcher?next=%2Fupload' : s.upload, `Post to ${s.name} · Church Studio`);
   const dbg = w.webContents.debugger;
   try { if (!dbg.isAttached()) dbg.attach('1.3'); } catch { /* another tool attached: the file picker still works by hand */ }
-  const give = async (backendNodeId) => { try { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], backendNodeId }); } catch { /* the page moved on */ } };
-  const intercept = async () => { try { await dbg.sendCommand('Page.enable'); await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true }); } catch { /* fine */ } };
+  const isUpload = () => !yt || /(^https:\/\/studio\.youtube\.com\/.*upload)|(^https:\/\/www\.youtube\.com\/upload)/.test(w.webContents.getURL());
+  let given = false; // the video goes in once per post, never twice
+  const give = async (backendNodeId) => { if (!isUpload()) return; try { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], backendNodeId }); given = true; } catch { /* the page moved on */ } };
+  const intercept = async () => { try { await dbg.sendCommand('Page.enable'); await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: isUpload() }); } catch { /* fine */ } };
   dbg.removeAllListeners('message');
   dbg.on('message', (_ev, method, params) => { if (method === 'Page.fileChooserOpened' && params.backendNodeId) give(params.backendNodeId); });
   await intercept();
-  const note = `Church Studio: when ${s.name} asks for a file, your video goes in by itself.${caption ? ' The caption is copied: click the caption box and press ⌘V.' : ''}${title ? ` Title: ${title}` : ''}`;
+  // What the note at the top of the page says, for where the person is now.
+  const stage = () => {
+    const url = w.webContents.getURL();
+    if (yt && /accounts\.google\.com/.test(url)) return { id: 'signin', text: 'Church Studio: sign in with the Google account that manages your church’s channel.' };
+    if (yt && !isUpload()) return { id: 'pick', text: 'Church Studio: pick the channel to post to, then upload. Nothing is posted yet.', button: 'Upload to this channel', go: 'https://www.youtube.com/upload' };
+    if (yt) return { id: 'upload', text: `Church Studio: your video goes in by itself.${copied ? ' The title is copied: click the Title box and press ⌘V.' : ''} Your channel’s usual description fills in on its own.` };
+    return { id: 'post', text: `Church Studio: when ${s.name} asks for a file, your video goes in by itself.${caption ? ' The caption is copied: click the caption box and press ⌘V.' : ''}${title ? ` Title: ${title}` : ''}` };
+  };
   const show = () => {
     intercept();
+    const n = stage();
     w.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: `(() => {
-      if (document.getElementById('cs-post-note')) return;
-      const d = document.createElement('div'); d.id = 'cs-post-note';
-      d.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:50%;transform:translateX(-50%);max-width:min(720px,92vw);padding:10px 40px 10px 16px;border-radius:999px;background:#2B5F45;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)';
-      d.textContent = ${JSON.stringify(note)};
+      const n = ${JSON.stringify(n)};
+      const old = document.getElementById('cs-post-note');
+      if (old && old.dataset.stage === n.id) return;
+      if (old) old.remove();
+      const d = document.createElement('div'); d.id = 'cs-post-note'; d.dataset.stage = n.id;
+      d.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:50%;transform:translateX(-50%);max-width:min(760px,92vw);display:flex;align-items:center;gap:10px;padding:8px 40px 8px 16px;border-radius:999px;background:#2B5F45;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)';
+      const t = document.createElement('span'); t.textContent = n.text; d.appendChild(t);
+      if (n.button) {
+        const b = document.createElement('button'); b.textContent = n.button;
+        b.style.cssText = 'flex:none;border:0;border-radius:999px;padding:6px 12px;background:#fff;color:#2B5F45;font:700 13px -apple-system,system-ui,sans-serif;cursor:pointer';
+        b.onclick = () => { location.href = n.go; }; d.appendChild(b);
+      }
       const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Close');
       x.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#fff;font-size:18px;cursor:pointer';
       x.onclick = () => d.remove(); d.appendChild(x); document.documentElement.appendChild(d);
     })();` }]).catch(() => {});
-    // Upload pages that already show a file box (YouTube, TikTok) get the video right away.
-    if (s.autoFile) setTimeout(async () => {
+    // Upload pages that already show a file box (YouTube, TikTok) get the video right away. On YouTube that
+    // waits for the upload page, so it goes to the channel that was picked.
+    if (s.autoFile && isUpload() && !given) setTimeout(async () => {
+      if (!isUpload() || given) return;
       try {
         const { root } = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
         const { nodeId } = await dbg.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
-        if (nodeId) await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], nodeId });
+        if (nodeId) { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], nodeId }); given = true; }
       } catch { /* not there yet: the file picker hand-off covers it */ }
     }, 2500);
   };
   w.webContents.removeAllListeners('did-finish-load');
+  w.webContents.removeAllListeners('did-navigate-in-page');
   w.webContents.on('did-finish-load', show);
+  w.webContents.on('did-navigate-in-page', show);
   if (!w.webContents.isLoading()) show();
   return { ok: true };
 });

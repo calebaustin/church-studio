@@ -326,13 +326,6 @@ input[type='color'] { width: 34px; height: 30px; border: 1px solid var(--line-st
 .vframe video { position: absolute; top: 0; height: 100%; width: auto; max-width: none; }
 .vframe.dragging { cursor: grabbing; }
 .vframe.draggable { cursor: grab; }
-.cap { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); paint-order: stroke fill; pointer-events: none; }
-.cap.left { text-align: left; }
-.cap.right { text-align: right; }
-.cap span.w { transition: color 60ms linear; }
-.cap span.pill { border-radius: .22em; padding: .02em .22em; margin: 0 -.06em; }
-.cap.box .inner { display: inline-block; padding: .18em .5em; border-radius: .3em; }
-.hookbar { position: absolute; left: 50%; padding: .4em .9em; font-weight: 700; max-width: 80%; text-align: center; line-height: 1.15; z-index: 2; }
 .transport { display: flex; align-items: center; gap: 10px; }
 .transport input[type='range'] { flex: 1; }
 .cue-track { position: relative; height: 18px; border-radius: 9px; background: var(--hover); }
@@ -1926,25 +1919,27 @@ button.tp-tile:active .tp-orb { transform: scale(.92); transition-duration: 120m
 /* Clip editor: full-screen cards */
 .clip-card-layer { position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; display: grid; place-items: center; }
 .clip-card-bg { position: absolute; inset: 0; }
-.clip-card-bg.moving { inset: -12%; animation: card-drift 18s ease-in-out infinite alternate; will-change: transform; }
-.clip-card-bg.moving.glow { animation-name: card-glow; animation-duration: 14s; }
-.clip-card-bg.moving.bokeh { animation-name: card-rise; animation-duration: 22s; }
+.clip-card-bg.moving { inset: -12%; animation: card-drift var(--motion-s, 18s) ease-in-out infinite alternate var(--motion-play, running); will-change: transform; }
+.clip-card-bg.moving.glow { animation-name: card-glow; }
+.clip-card-bg.moving.bokeh { animation-name: card-rise; }
 @keyframes card-drift { from { transform: translate3d(-3%, -2%, 0) scale(1.02); } to { transform: translate3d(3%, 2%, 0) scale(1.06); } }
 @keyframes card-glow { from { transform: rotate(-4deg) scale(1.05); } to { transform: rotate(4deg) scale(1.1); } }
 @keyframes card-rise { from { transform: translate3d(0, 3%, 0); } to { transform: translate3d(0, -3%, 0); } }
-.clip-card-bg.moving.wave { animation-name: card-wave; animation-timing-function: ease-in-out; }
+.clip-card-bg.moving.wave { animation-name: card-wave; }
 .clip-card-bg.moving.pulse { animation-name: card-pulse; }
-.clip-card-bg.moving.sweep { animation-name: card-sweep; animation-direction: normal; animation-timing-function: linear; }
-.clip-card-bg.moving.scroll { animation-name: card-scroll; animation-direction: normal; animation-timing-function: linear; }
 @keyframes card-wave { from { transform: translate3d(-4%, 2%, 0) skewY(-2deg); } to { transform: translate3d(4%, -2%, 0) skewY(2deg); } }
 @keyframes card-pulse { from { transform: scale(1.02); } to { transform: scale(1.12); } }
-@keyframes card-sweep { from { transform: translate3d(-6%, 0, 0) scale(1.06); } to { transform: translate3d(6%, 0, 0) scale(1.06); } }
-@keyframes card-scroll { from { transform: translate3d(-5%, -5%, 0); } to { transform: translate3d(5%, 5%, 0); } }
+/* Loops that run one way: a pattern slides exactly one tile, a beam of light starts and ends off the card. */
+.clip-card-bg.moving.scroll { inset: calc(-1 * max(var(--loop-x), var(--loop-y)) - 2px); animation: card-scroll var(--motion-s) linear infinite var(--motion-play, running); }
+@keyframes card-scroll { from { transform: translate3d(calc(-1 * var(--loop-x)), calc(-1 * var(--loop-y)), 0); } to { transform: none; } }
+.clip-card-bg.moving.sweep { inset: 0; animation: none; overflow: hidden; }
+.clip-card-bg.moving.sweep::after { content: ''; position: absolute; inset: 0 -60%; background: linear-gradient(105deg, transparent 42%, rgba(var(--sheen-rgb), .4) 50%, transparent 58%);
+  animation: card-beam var(--motion-s, 9s) linear infinite var(--motion-play, running); will-change: transform; }
+@keyframes card-beam { from { transform: translate3d(-45%, 0, 0); } to { transform: translate3d(45%, 0, 0); } }
 .clip-card-dim { position: absolute; inset: 0; background: rgb(var(--shade-rgb)); }
-.clip-card-text { position: absolute; left: 50%; text-align: center; font-weight: 700; line-height: 1.18; white-space: pre-wrap; text-shadow: 0 2px 6px rgba(var(--shade-rgb), .35); }
 .card-row { padding: 12px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
 .card-time { width: 74px; min-height: 30px; padding: 0 8px; }
-@media (prefers-reduced-motion: reduce) { .clip-card-bg.moving { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .clip-card-bg.moving, .clip-card-bg.moving::after { animation: none; } }
 .clip-card-label { position: absolute; left: 8%; right: 8%; bottom: 13%; text-align: center; font-weight: 600; opacity: .9; text-shadow: 0 2px 6px rgba(var(--shade-rgb), .35); }
 .clip-card-label.top { top: 13%; bottom: auto; }
 
@@ -2063,3 +2058,53 @@ button.tp-tile:active .tp-orb { transform: scale(.92); transition-duration: 120m
 .ts-pill { font-size: 14px; padding: 1px 10px; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-pill); }
 .ts-highlight { font-size: 14px; padding: 0 4px; background: var(--accent-2-soft); box-shadow: inset 0 -0.55em 0 var(--accent-2-soft); }
 .ts-label { font-size: 14px; padding: 1px 8px; background: var(--text); color: var(--surface-solid); border-radius: 6px; }
+
+/* Captions, hook and card text placed exactly like the export (see textLayout.js). */
+.cap-wrap, .hook-wrap { position: absolute; pointer-events: none; }
+.hook-wrap.placing { z-index: 2; }
+.exact-box { position: absolute; }
+.exact-word { position: absolute; white-space: pre; display: block; }
+.exact-shape { position: absolute; display: block; }
+
+/* Transcript: right-click a word, and Trim nudge */
+.wd-menu { position: absolute; z-index: 6; min-width: 200px; display: grid; gap: 2px; line-height: 1.2; }
+.wd-mi { display: flex; align-items: center; gap: 8px; }
+.wd-menu.nudge { min-width: 0; gap: 8px; justify-items: start; padding: 8px; }
+.nudge-row { gap: 6px; }
+.nudge-size { min-width: 112px; justify-content: center; }
+
+/* Design: several items picked, even-spacing markers, rulers and guides */
+.dz-sel.group { outline: 1.5px dashed var(--accent); outline-offset: 2px; }
+.dz-gap { position: absolute; pointer-events: none; background: var(--guide); }
+.dz-gap.x { height: 1px; }
+.dz-gap.y { width: 1px; }
+.dz-gap.x::before, .dz-gap.x::after { content: ''; position: absolute; top: -4px; width: 1px; height: 9px; background: var(--guide); }
+.dz-gap.x::before { left: 0; } .dz-gap.x::after { right: 0; }
+.dz-gap.y::before, .dz-gap.y::after { content: ''; position: absolute; left: -4px; height: 1px; width: 9px; background: var(--guide); }
+.dz-gap.y::before { top: 0; } .dz-gap.y::after { bottom: 0; }
+.dz-rulers { position: absolute; inset: 0; pointer-events: none; }
+.dz-ruler { position: absolute; pointer-events: auto; overflow: hidden; font-size: 9.5px; color: var(--muted); background-color: var(--surface-solid);
+  box-shadow: inset 0 0 0 1px var(--line); border-radius: 4px; user-select: none; }
+.dz-ruler.top { left: 0; right: 0; top: -22px; height: 18px; cursor: ns-resize;
+  background-image: linear-gradient(to right, var(--line-strong, var(--line)) 1px, transparent 1px); background-position: 0 100%; background-repeat: repeat-x; }
+.dz-ruler.left { top: 0; bottom: 0; left: -22px; width: 18px; cursor: ew-resize;
+  background-image: linear-gradient(to bottom, var(--line-strong, var(--line)) 1px, transparent 1px); background-repeat: repeat-y; }
+.dz-ruler.top span { position: absolute; top: 1px; padding-left: 3px; border-left: 1px solid var(--muted); line-height: 14px; }
+.dz-ruler.left span { position: absolute; left: 1px; padding-top: 2px; border-top: 1px solid var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); line-height: 14px; }
+.dz-rguide { position: absolute; pointer-events: auto; z-index: 1; }
+.dz-rguide::after { content: ''; position: absolute; background: var(--guide-center); }
+.dz-rguide.x { top: 0; bottom: 0; width: 7px; margin-left: -3px; cursor: ew-resize; }
+.dz-rguide.x::after { left: 3px; top: 0; bottom: 0; width: 1px; }
+.dz-rguide.y { left: 0; right: 0; height: 7px; margin-top: -3px; cursor: ns-resize; }
+.dz-rguide.y::after { top: 3px; left: 0; right: 0; height: 1px; }
+.dz-rguide.moving::after { background: var(--accent); }
+.dz-rguide b { position: absolute; top: 6px; left: 8px; padding: 1px 5px; border-radius: 6px; font-size: 11px; background: var(--accent); color: var(--on-accent, var(--white)); white-space: nowrap; }
+.dz-rguide.y b { top: 6px; left: 6px; }
+
+/* Design: chart rows, version history */
+.chart-rows { gap: 6px; }
+.chart-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px auto; gap: 6px; align-items: center; }
+.ver-list { display: grid; gap: 4px; max-height: 320px; overflow: auto; }
+.ver-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 10px; }
+.ver-row:hover { background: var(--hover); }
+.ver-row img, .ver-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; flex: none; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }

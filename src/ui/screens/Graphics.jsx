@@ -133,7 +133,17 @@ export default function Graphics({ image, design, event, eventMode, quote, make,
   const [pickFor, setPickFor] = useState(null); // a calendar event to pick a template for
   const [cat, setCat] = useState(null); // the open category in the Design bar
   const [inBrand, setInBrand] = useState(true); // show templates in the church's brand colors
-  const load = () => api.get('/api/designs').then((r) => setDesigns(r.designs)).catch(() => setDesigns([]));
+  const [myTpls, setMyTpls] = useState([]);
+  const load = () => {
+    api.get('/api/designs').then((r) => setDesigns(r.designs)).catch(() => setDesigns([]));
+    api.get('/api/design-templates').then((r) => setMyTpls(r.templates)).catch(() => setMyTpls([]));
+  };
+  // Start from one of your own templates: a fresh copy with new ids, so the template stays as it is.
+  const fromMine = async (t) => {
+    const { template } = await api.get(`/api/design-templates/${t.id}`);
+    const pages = template.design.pages.map((p) => ({ ...p, id: uid(), items: p.items.map((x) => { const c = { ...x, id: uid() }; delete c.link; return c; }) }));
+    create({ ...template.design, id: uid(), name: template.name, pages });
+  };
   useEffect(() => { if (!open) load(); }, [open]);
 
   // Designs made for a campaign remember it, so the editor can show the campaign's details.
@@ -185,6 +195,7 @@ export default function Graphics({ image, design, event, eventMode, quote, make,
   const tpls = TEMPLATES.filter((t) => (!kind || t.kind === kind) && (!pack || t.pack === pack) && (!look || (look === 'text' ? photoCount(t) === 0 : photoCount(t) > 0))
     && (!ql || `${t.name} ${KINDS[t.kind].label} ${photoCount(t) === 0 ? 'text only no photo' : 'photo'}`.toLowerCase().includes(ql)));
   const mine = (designs || []).filter((d) => !ql || d.name.toLowerCase().includes(ql));
+  const myMatch = myTpls.filter((t) => (!kind || t.kind === kind) && (!ql || t.name.toLowerCase().includes(ql)));
   const pick = (k) => {
     if (k === 'import') return setModal('import');
     if (k === 'print-sizes') return setModal('custom');
@@ -288,6 +299,31 @@ export default function Graphics({ image, design, event, eventMode, quote, make,
           ))}
         </div>
         {pack && <span className="hint">{PACKS[pack].about} No stock photos: click a photo spot to add your own, or make it a solid shape.</span>}
+        {!pack && myMatch.length > 0 && (
+          <>
+            <span className="eyebrow">My templates</span>
+            <Masonry className="dz-grid-cards">
+              {myMatch.map((t) => (
+                <div key={t.id} className="dz-card glass">
+                  <button className="dz-card-cover" onClick={() => fromMine(t)} style={{ aspectRatio: `${t.size?.w || 1}/${t.size?.h || 1}` }}>
+                    {t.thumb ? <img src={t.thumb} alt="" /> : <PreviewTile kind="design" title={t.name} />}
+                  </button>
+                  <div className="dz-card-meta">
+                    <div className="stack" style={{ gap: 0, minWidth: 0 }}>
+                      <strong className="truncate small">{t.name}</strong>
+                      <span className="muted" style={{ fontSize: 12 }}>{KINDS[t.kind]?.label || 'Design'}{t.pages > 1 ? ` · ${t.pages} pages` : ''}</span>
+                    </div>
+                    <button className="rt-btn" title="Delete this template" aria-label="Delete this template" onClick={async () => {
+                      if (!window.confirm(`Delete the template “${t.name}”? Designs made from it stay.`)) return;
+                      await api.del(`/api/design-templates/${t.id}`); load();
+                    }}><Trash2 size={14} /></button>
+                  </div>
+                </div>
+              ))}
+            </Masonry>
+            <span className="eyebrow">Church Studio templates</span>
+          </>
+        )}
         <Masonry className="dz-grid-cards">
           {kind && (
             <button className="dz-card glass dz-blank" onClick={() => create(newDoc(kind, null, ctx))}>

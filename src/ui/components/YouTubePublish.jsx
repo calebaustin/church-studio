@@ -62,7 +62,7 @@ export default function YouTubePublish({ project, onClose }) {
       {accounts && !accounts.length && (
         <div className="keycard stack" style={{ gap: 8 }}>
           <strong>Post through YouTube's own upload page</strong>
-          <span className="small muted">Church Studio opens YouTube signed in and puts the sermon in for you. The title is shown at the top of the page and the description is copied, ready to paste. Playlists are picked on YouTube's page.</span>
+          <span className="small muted">Church Studio opens YouTube. Sign in, pick your church's channel, then upload: the sermon goes in for you. The title is copied, ready to paste, and your channel's usual description fills in on its own. Playlists are picked on YouTube's page.</span>
           {form && <input className="input" value={yt} onChange={(e) => setCustomTitle(e.target.value)} aria-label="YouTube title" />}
           <div className="row wrap" style={{ gap: 8 }}>
             {desktop?.webPost
@@ -70,9 +70,9 @@ export default function YouTubePublish({ project, onClose }) {
                   setBusy(true);
                   try {
                     const { file } = await api.post(`/api/projects/${project.id}/youtube/file`, {});
-                    const r = await desktop.webPost({ platform: 'youtube', file, caption: description, title: yt });
+                    const r = await desktop.webPost({ platform: 'youtube', file, title: yt });
                     if (!r?.ok) throw new Error(r?.error || 'Couldn’t open YouTube.');
-                    toast({ text: 'YouTube is open with the sermon. Paste the description with ⌘V.' });
+                    toast({ text: 'YouTube is open. Pick your channel, then upload. The title is copied.' });
                     onClose();
                   } catch (e) { toast({ kind: 'error', text: e.message }); setBusy(false); }
                 }}><Upload size={14} />{busy ? 'Getting the sermon ready…' : 'Open YouTube with the sermon'}</button>

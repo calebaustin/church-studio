@@ -2,6 +2,21 @@
 
 Every update keeps your sermons, designs, drafts and settings. Before a new version runs for the first time, Church Studio saves a backup of your settings.
 
+## 0.35.0 · December 4, 2026
+
+- **Text that shrinks to fit.** Turn on Shrink to fit its box for any text in Design. When the words run out of room, the text gets smaller to fit; it never grows past the size you set. Drag the box's bottom edge to give it more or less room. Exports look exactly the same.
+- **Line up and space out several items.** Shift-click items to pick more than one. Line up their edges or centers, space three or more evenly across or up and down, move them together by dragging or with the arrow keys, or delete them together.
+- **Even-spacing guides.** While you drag an item, it snaps to the same gap two other items already have, or to the middle of the space between two items, with a marker showing the matching gaps.
+- **Rulers and guides.** Turn on Rulers in Design to see measurements along the top and left. Drag from a ruler to place a guide, and items snap to it. Drag a guide off the page to remove it. Guides never show in exports.
+- **Version history.** Design keeps a version of your work every 10 minutes, and you can save named versions. Bring any of them back; how the design looks right before is kept as a version too, and Undo also puts it back.
+- **Save as a template.** Save any design as your own template. It shows under My templates when you start a new design, and each new design from it is a fresh copy.
+- **Charts.** Add an attendance chart, a giving goal bar or ring, or a trend line, then type in your own numbers. Change the labels, goal line, $ or % signs, colors and font.
+- **Captions and hooks sit exactly where they export.** The clip preview now places every caption word, the hook and card text with the same measurements the export uses, so line breaks, size and position match. Captions also draw over the hook, as they do in the video.
+- **Moving card backgrounds loop smoothly.** Scrolling patterns move exactly one tile per loop, the light sweep starts and ends off the card, and rising lights no longer pop in at the bottom, in the preview and in the export.
+- **Trim nudge.** Right-click a word in the transcript for Cut, Show this word, Fix word and Trim nudge. Trim nudge moves where a run of words starts or stops, next to a cut or at the clip's start or end, with − and + buttons. The middle button steps through Small (0.1s), Medium (0.4s), Large (0.8s) and Micro (0.025s). The preview jumps to the exact frame the export will start or stop on with each nudge.
+- **The preview cuts pauses like the export.** With Trim pauses on, the preview now uses your pause length too, not the default.
+- **YouTube: pick your channel first.** Posting a clip or sermon through YouTube's own page now opens sign-in and the channel picker first, so you can choose the church's channel. The video goes in only once you're on the upload page for that channel. Only the title is copied, since your channel's usual description fills in on its own.
+
 ## 0.34.0 · November 24, 2026
 
 - **Seven new sermon series packs.** Ember, Vintner, Sunrise, Blueprint, Refrain, Dusk and Orbit. Each comes as five slides (series title, welcome, scripture, giving or get connected, see you next week), the same set as a carousel, and single welcome, giving and see you next week cards and event slides. Your church's name, times and website are filled in. With My brand colors on, only each pack's signature color changes, so text stays easy to read.

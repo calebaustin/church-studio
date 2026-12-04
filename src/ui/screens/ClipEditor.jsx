@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Toggle from '../components/Toggle.jsx';
-import { Undo2, Redo2, Download, Zap, Plus, Trash2, Crosshair, Play, Pause, Send, FolderOpen, Save, MousePointerClick, Bookmark, X, ScissorsLineDashed, CalendarDays, ChevronDown, AudioWaveform, Captions, CaseUpper, Scissors, PenLine, Gauge as GaugeIcon, Palette, RotateCcw, Copy } from 'lucide-react';
+import { Undo2, Redo2, Download, Zap, Plus, Trash2, Crosshair, Play, Pause, Send, FolderOpen, Save, MousePointerClick, Bookmark, X, ScissorsLineDashed, CalendarDays, ChevronDown, AudioWaveform, Captions, CaseUpper, Scissors, PenLine, Gauge as GaugeIcon, Palette, RotateCcw, Copy, Minus, MoveHorizontal } from 'lucide-react';
 import { useApp, useHelperFocus } from '../App.jsx';
 import { api, fmt, media } from '../api.js';
 import CaptionOverlay, { findFont } from '../components/CaptionOverlay.jsx';
@@ -242,7 +242,7 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
   // ---- words, cuts, playback
   const words = transcript.words;
   const len = clip.end - clip.start;
-  const keep = useMemo(() => keepSegments(words, clip, { fillers: transcript.fillers }), [words, transcript.fillers, clip.start, clip.end, clip.cutWords, clip.tightenPauses, clip.pauseMax, clip.cutFillers]);
+  const keep = useMemo(() => keepSegments(words, clip, { fillers: transcript.fillers }), [words, transcript.fillers, clip.start, clip.end, clip.cutWords, clip.tightenPauses, clip.pauseMax, clip.cutFillers, clip.nudge]);
   const outLen = keptLength(keep);
   const cut = useMemo(() => new Set(clip.cutWords || []), [clip.cutWords]);
   const capWords = useMemo(() => words
@@ -681,7 +681,7 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
             {REVERT[tab] && <button className="rt-btn tabs-revert" title={REVERT[tab].title} aria-label={REVERT[tab].title} onClick={() => revertPanel(tab)}><RotateCcw size={14} /></button>}
           </div>
 
-          {tab === 'words' && <WordsTab words={words} fillersList={transcript.fillers} clip={clip} set={set} cut={cut} rel={rel} outLen={outLen} seek={(t) => { video.current.currentTime = t; }}
+          {tab === 'words' && <WordsTab words={words} fillersList={transcript.fillers} clip={clip} set={set} cut={cut} rel={rel} outLen={outLen} seek={(t) => { video.current.currentTime = t; }} peek={(t) => { const v = video.current; if (!v) return; v.pause(); v.currentTime = Math.max(0, t); }}
             fixWord={async (i, text) => {
               const r = await api.put(`/api/projects/${project.id}/transcript/word`, { index: i, text });
               onTranscript?.((t) => ({ ...t, words: t.words.map((w, k) => (k === i ? { ...w, ...r.word } : w)) }));
@@ -940,7 +940,10 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
   );
 }
 
-function WordsTab({ words, fillersList, clip, set, cut, rel, outLen, seek, fixWord, replaceWords }) {
+// Trim nudge sizes, in the order the middle button steps through them.
+const NUDGES = [{ label: 'Small', s: 0.1 }, { label: 'Medium', s: 0.4 }, { label: 'Large', s: 0.8 }, { label: 'Micro', s: 0.025 }];
+
+function WordsTab({ words, fillersList, clip, set, cut, rel, outLen, seek, peek, fixWord, replaceWords }) {
   // Select words (drag across them, or click one and shift-click another) for a small Cut / Replace bar.
   const [sel, setSel] = useState(null); // { a, b, show }
   const [replacing, setReplacing] = useState(null); // text being typed
@@ -1036,6 +1039,50 @@ function WordsTab({ words, fillersList, clip, set, cut, rel, outLen, seek, fixWo
     set({ cutFillers: true, tightenPauses: true, pauseMax: { light: 0.8, medium: 0.5, heavy: 0.3 }[level], cutWords: [...next].sort((x, y) => x - y) });
   };
   const cutStumbles = () => set({ cutWords: [...new Set([...cut, ...stumbles])].sort((x, y) => x - y) });
+  // Right-click a word: a small menu, and Trim nudge to move where a kept run of words starts or ends.
+  const [menu, setMenu] = useState(null); // { i, left, top, nudge: null | 'start' | 'end' }
+  const [nudgeSize, setNudgeSize] = useState(0);
+  const pauseGap = (a, b) => clip.tightenPauses && a >= 0 && b < words.length && words[b].start - words[a].end > (clip.pauseMax ?? 0.45);
+  const edgesOf = (i) => (i < firstIn || i > lastIn || cut.has(i) ? [] : [
+    ...(i === firstIn || cut.has(i - 1) || pauseGap(i - 1, i) ? ['start'] : []),
+    ...(i === lastIn || cut.has(i + 1) || pauseGap(i, i + 1) ? ['end'] : []),
+  ]);
+  const openMenu = (e, i) => {
+    e.preventDefault(); endHold(); clearSel();
+    const box = wordsRef.current; if (!box) return;
+    const r = e.currentTarget.getBoundingClientRect(); const b = box.getBoundingClientRect();
+    setMenu({ i, left: Math.max(0, Math.min(r.left - b.left, b.width - 240)), top: r.bottom - b.top + box.scrollTop + 6, nudge: null });
+  };
+  // Where the run of words starts or ends once trimmed, in source seconds: the exact frame the export starts or stops on.
+  const edgeTime = (c, i, edge) => {
+    const segs = keepSegments(words, c, { fillers: fillersList }) || [[0, c.end - c.start]];
+    const want = (edge === 'start' ? words[i].start : words[i].end) - c.start;
+    const seg = segs.reduce((best, sg) => (Math.abs(sg[edge === 'start' ? 0 : 1] - want) < Math.abs(best[edge === 'start' ? 0 : 1] - want) ? sg : best), segs[0]);
+    return c.start + (edge === 'start' ? seg[0] : seg[1] - 1 / 30);
+  };
+  const trimNudge = (i, edge, dir) => {
+    const d = dir * NUDGES[nudgeSize].s;
+    let next;
+    if (edge === 'start' && i === firstIn) next = { start: +Math.max(0, clip.start + d).toFixed(3) };
+    else if (edge === 'end' && i === lastIn) next = { end: +(clip.end + d).toFixed(3) };
+    else {
+      const k = edge === 'start' ? 's' : 'e'; const cur = { ...(clip.nudge?.[k] || {}) };
+      const v = +((Number(cur[i]) || 0) + d).toFixed(3);
+      if (Math.abs(v) < 0.0005) delete cur[i]; else cur[i] = v;
+      next = { nudge: { ...(clip.nudge || {}), [k]: cur } };
+    }
+    if ((next.end ?? clip.end) - (next.start ?? clip.start) < 0.5) return;
+    set(next);
+    peek(edgeTime({ ...clip, ...next }, i, edge));
+  };
+  const nudgeOf = (i, edge) => (edge === 'start' && i === firstIn) || (edge === 'end' && i === lastIn) ? null : Number(clip.nudge?.[edge === 'start' ? 's' : 'e']?.[i]) || 0;
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = (e) => { if (!e.target.closest?.('.wd-menu')) setMenu(null); };
+    const key = (e) => { if (e.key === 'Escape') setMenu(null); };
+    window.addEventListener('pointerdown', close); window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', key); };
+  }, [menu]);
   const absNow = clip.start + rel;
   const pauseMax = clip.pauseMax ?? 0.45;
   return (
@@ -1064,7 +1111,7 @@ function WordsTab({ words, fillersList, clip, set, cut, rel, outLen, seek, fixWo
         <span className="chip accent num">{fmt(outLen)} long</span>
       </div>
       <hr className="hairline" />
-      <p className="muted small">Click a word to cut it. Click a gray word to add it back. Click and hold a word to fix it. Drag across words to cut or replace them together.</p>
+      <p className="muted small">Click a word to cut it. Click a gray word to add it back. Click and hold a word to fix it. Drag across words to cut or replace them together. Right-click a word to trim nudge.</p>
       <div className="words" ref={wordsRef}>
         {words.slice(lo, hi + 1).map((w, k) => {
           const i = lo + k;
@@ -1098,9 +1145,40 @@ function WordsTab({ words, fillersList, clip, set, cut, rel, outLen, seek, fixWo
                 if (sel) { clearSel(); return; }
                 if (i < firstIn) set({ start: Math.max(0, w.start - 0.12) }); else if (i > lastIn) set({ end: w.end + 0.3 }); else toggleCut(i);
               }}
+              onContextMenu={(e) => openMenu(e, i)}
               onDoubleClick={() => seek(w.start)}>{w.w ? `${w.w} ` : ''}</span></Fragment>
           );
         })}
+        {menu && (() => {
+          const i = menu.i; const edges = edgesOf(i); const w = words[i];
+          if (!menu.nudge) {
+            return (
+              <div className="pop wd-menu" role="menu" style={{ left: menu.left, top: menu.top }} onContextMenu={(e) => e.preventDefault()}>
+                {i >= firstIn && i <= lastIn && <button className="pop-item wd-mi" role="menuitem" onClick={() => { toggleCut(i); setMenu(null); }}><Scissors size={14} />{cut.has(i) ? 'Add back' : 'Cut'}</button>}
+                <button className="pop-item wd-mi" role="menuitem" onClick={() => { peek(w.start); setMenu(null); }}><Play size={14} />Show this word</button>
+                <button className="pop-item wd-mi" role="menuitem" onClick={() => { setFixing({ i, text: w.w }); setMenu(null); }}><PenLine size={14} />Fix word</button>
+                <button className="pop-item wd-mi" role="menuitem" disabled={!edges.length} title={edges.length ? undefined : 'Works where a run of words starts or stops, next to a cut or the clip edge'}
+                  onClick={() => { setMenu({ ...menu, nudge: edges[0] }); peek(edgeTime(clip, i, edges[0])); }}><MoveHorizontal size={14} />Trim nudge</button>
+              </div>
+            );
+          }
+          const n = nudgeOf(i, menu.nudge);
+          return (
+            <div className="pop wd-menu nudge" role="toolbar" aria-label="Trim nudge" style={{ left: menu.left, top: menu.top }} onContextMenu={(e) => e.preventDefault()}>
+              {edges.length > 1 ? (
+                <div className="seg" role="group" aria-label="Which edge">
+                  {edges.map((g) => <button key={g} className={menu.nudge === g ? 'on' : ''} onClick={() => { setMenu({ ...menu, nudge: g }); peek(edgeTime(clip, i, g)); }}>{g === 'start' ? 'Start' : 'End'}</button>)}
+                </div>
+              ) : <span className="small" style={{ fontWeight: 600 }}>{menu.nudge === 'start' ? 'Start' : 'End'}</span>}
+              <div className="row nudge-row">
+                <button className="rt-btn" aria-label="Earlier" title="Earlier" onClick={() => trimNudge(i, menu.nudge, -1)}><Minus size={15} /></button>
+                <button className="btn sm nudge-size" title="Change the nudge size" onClick={() => setNudgeSize((k) => (k + 1) % NUDGES.length)}>{NUDGES[nudgeSize].label} <span className="muted num">{NUDGES[nudgeSize].s}s</span></button>
+                <button className="rt-btn" aria-label="Later" title="Later" onClick={() => trimNudge(i, menu.nudge, 1)}><Plus size={15} /></button>
+              </div>
+              {n != null && n !== 0 && <span className="small muted num">{n > 0 ? '+' : ''}{n.toFixed(3)}s</span>}
+            </div>
+          );
+        })()}
         {sel?.show && barPos && (
           <div className="wd-bar" role="toolbar" aria-label="Edit the selected words" style={{ left: barPos.left, top: Math.max(0, barPos.top) }} onPointerDown={(e) => e.stopPropagation()}>
             {replacing == null ? (

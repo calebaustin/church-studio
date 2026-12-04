@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Plus, Trash2, LogIn, LogOut, Copy, ChevronDown } from 'lucide-react';
 import Toggle from './Toggle.jsx';
 import ColorField from './ColorField.jsx';
-import CaptionOverlay, { findFont } from './CaptionOverlay.jsx';
+import CaptionOverlay, { CardTextOverlay, findFont } from './CaptionOverlay.jsx';
 import { FontPicker } from './VideoThemeEditor.jsx';
 import { useApp } from '../App.jsx';
 import { fmt } from '../api.js';
@@ -14,7 +14,7 @@ const BG_TYPES = [['solid', 'Solid'], ['pattern', 'Pattern'], ['gradient', 'Grad
 const PATTERNS = [['dots', 'Dots'], ['lines', 'Lines'], ['grid', 'Grid'], ['checker', 'Checker'], ['stripes', 'Stripes']];
 const MOTIONS = [['drift', 'Drift'], ['glow', 'Glow'], ['bokeh', 'Soft lights'], ['wave', 'Wave'], ['pulse', 'Pulse'], ['sweep', 'Light sweep'], ['scroll', 'Moving pattern']];
 // How long one pass of each moving background takes in the preview, at normal speed.
-const MOTION_SECONDS = { drift: 18, glow: 14, bokeh: 22, wave: 10, pulse: 6, sweep: 9, scroll: 12 };
+const MOTION_SECONDS = { drift: 18, glow: 14, bokeh: 22, wave: 10, pulse: 6, sweep: 18, scroll: 12 };
 const TRANSITIONS = [['fade', 'Fade'], ['blur', 'Blur'], ['slide', 'Slide']];
 // How a card comes in and goes out. Cards made before these were separate use their one transition for both.
 const trIn = (c) => (c.transitionIn !== undefined ? c.transitionIn : c.transition || 'fade') || 'none';
@@ -45,6 +45,18 @@ function bgStyle(c, brand) {
   return { background: `radial-gradient(circle at 22% 28%, ${c1} 0, transparent 45%), radial-gradient(circle at 78% 72%, ${c2} 0, transparent 48%), radial-gradient(circle at 80% 18%, color-mix(in srgb, ${c1} 60%, transparent) 0, transparent 32%), ${c0}` };
 }
 
+// How far a scrolling pattern moves in one loop: exactly one tile, so the end of a loop looks like its start.
+const TILE = { dots: [20, 20], grid: [24, 24], checker: [36, 36], stripes: [28, 0], lines: [22 * Math.SQRT2, 0] };
+/** Loop length and distance for a moving background. Scrolling patterns move a quarter tile a second, like the export. */
+function motionVars(c) {
+  const motion = c.bg?.motion || 'drift'; const speed = Math.max(0.25, c.bg?.speed || 1);
+  if (motion === 'scroll') {
+    const k = Math.max(0.4, Math.min(2.5, c.bg?.scale || 1)); const [x, y] = TILE[c.bg?.pattern || 'dots'] || TILE.dots;
+    return { '--motion-s': `${4 / speed}s`, '--loop-x': `${x * k}px`, '--loop-y': `${y * k}px` };
+  }
+  return { '--motion-s': `${(MOTION_SECONDS[motion] || 18) / speed}s` };
+}
+
 /** A card's text layout, with the defaults the export uses. */
 const cardLayout = (c) => ({ scale: c.scale ?? 1.35, width: c.width ?? 0.84, position: c.position ?? 0.5, align: c.align || 'center', anchor: c.anchor || 'middle', lineHeight: c.lineHeight ?? null });
 
@@ -73,11 +85,10 @@ export function CardPreview({ cards, outTime, keep, capWords, theme, font, frame
   const type = c.bg?.type || 'mesh';
   return (
     <div className="clip-card-layer" style={style} aria-hidden="true">
-      <div className={`clip-card-bg ${type === 'motion' ? `moving ${c.bg?.motion || 'drift'}` : ''}`} style={{ ...bgStyle(c, brand), animationPlayState: playing ? 'running' : 'paused', animationDuration: type === 'motion' ? `${(MOTION_SECONDS[c.bg?.motion || 'drift'] || 18) / Math.max(0.25, c.bg?.speed || 1)}s` : undefined }} />
+      <div className={`clip-card-bg ${type === 'motion' ? `moving ${c.bg?.motion || 'drift'}` : ''}`} style={{ ...bgStyle(c, brand), ...(type === 'motion' ? motionVars(c) : {}), '--motion-play': playing ? 'running' : 'paused' }} />
       {c.bg?.dim > 0 && <div className="clip-card-dim" style={{ opacity: c.bg.dim }} />}
       {c.text
-        ? <div className="clip-card-text" style={{ fontFamily: font?.css, color: theme?.color || '#FFFFFF', fontSize: Math.round(frameWidth * 0.075 * lay.scale / 1.35), width: `${lay.width * 100}%`, textAlign: lay.align, lineHeight: lay.lineHeight ?? 1.18,
-          top: `${lay.position * 100}%`, transform: lay.anchor === 'bottom' ? 'translate(-50%, -100%)' : lay.anchor === 'top' ? 'translate(-50%, 0)' : 'translate(-50%, -50%)' }}>{c.text}</div>
+        ? theme && <CardTextOverlay theme={{ ...theme, size: (theme.size || 78) * lay.scale, position: lay.position, anchor: lay.anchor, maxWidth: lay.width, align: lay.align }} font={font} text={c.text} frameWidth={frameWidth} />
         : cardTheme && <CaptionOverlay theme={cardTheme} font={font} words={words} t={outTime} frameWidth={frameWidth} />}
       {c.label?.trim() && <div className={`clip-card-label ${c.labelPos === 'top' ? 'top' : ''}`} style={{ fontFamily: (c.labelFont ? findFont(themes, c.labelFont) : font)?.css, color: theme?.color || '#FFFFFF', fontSize: Math.round(frameWidth * 0.045), textAlign: lay.align, left: `${(1 - lay.width) * 50}%`, right: `${(1 - lay.width) * 50}%` }}>{c.label}</div>}
     </div>
