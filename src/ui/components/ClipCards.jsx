@@ -17,15 +17,15 @@ const MOTIONS = [['drift', 'Drift'], ['glow', 'Glow'], ['bokeh', 'Soft lights'],
 const MOTION_SECONDS = { drift: 18, glow: 14, bokeh: 22, wave: 10, pulse: 6, sweep: 18, scroll: 12 };
 const TRANSITIONS = [['fade', 'Fade'], ['blur', 'Blur'], ['slide', 'Slide']];
 // How a card comes in and goes out. Cards made before these were separate use their one transition for both.
-const trIn = (c) => (c.transitionIn !== undefined ? c.transitionIn : c.transition || 'fade') || 'none';
-const trOut = (c) => (c.transitionOut !== undefined ? c.transitionOut : c.transition || 'fade') || 'none';
+export const trIn = (c) => (c.transitionIn !== undefined ? c.transitionIn : c.transition || 'fade') || 'none';
+export const trOut = (c) => (c.transitionOut !== undefined ? c.transitionOut : c.transition || 'fade') || 'none';
 // Where a slide comes in from, and its name in the export.
 const SLIDES = [['slide-down', 'Top'], ['slide-left', 'Right'], ['slide-up', 'Bottom'], ['slide-right', 'Left']];
 
-const colorsOf = (c, brand) => { const list = c.bg?.colors?.length ? c.bg.colors : brand?.length ? brand : ['#1F3A2E', '#2B7F5F', '#D9A441']; const out = [...list]; while (out.length < 3) out.push(out.at(-1)); return out.slice(0, 3); };
+export const colorsOf = (c, brand) => { const list = c.bg?.colors?.length ? c.bg.colors : brand?.length ? brand : ['#1F3A2E', '#2B7F5F', '#D9A441']; const out = [...list]; while (out.length < 3) out.push(out.at(-1)); return out.slice(0, 3); };
 
 /** The card's background as CSS, close to the export's. */
-function bgStyle(c, brand) {
+export function bgStyle(c, brand) {
   const [c0, c1, c2] = colorsOf(c, brand);
   const type = c.bg?.type || 'mesh';
   const kind = type === 'motion' ? ({ drift: 'mesh', glow: 'gradient', bokeh: 'gradient', wave: 'gradient', pulse: 'gradient', sweep: 'gradient', scroll: 'pattern' }[c.bg?.motion || 'drift']) : type;
@@ -48,7 +48,7 @@ function bgStyle(c, brand) {
 // How far a scrolling pattern moves in one loop: exactly one tile, so the end of a loop looks like its start.
 const TILE = { dots: [20, 20], grid: [24, 24], checker: [36, 36], stripes: [28, 0], lines: [22 * Math.SQRT2, 0] };
 /** Loop length and distance for a moving background. Scrolling patterns move a quarter tile a second, like the export. */
-function motionVars(c) {
+export function motionVars(c) {
   const motion = c.bg?.motion || 'drift'; const speed = Math.max(0.25, c.bg?.speed || 1);
   if (motion === 'scroll') {
     const k = Math.max(0.4, Math.min(2.5, c.bg?.scale || 1)); const [x, y] = TILE[c.bg?.pattern || 'dots'] || TILE.dots;
@@ -67,6 +67,54 @@ const reveal = (c, t) => {
   const r = tr === 'none' ? 1 : Math.max(0, Math.min(1, (entering ? t - c.start : c.end - t) / 0.45));
   return { e: 1 - (1 - r) ** 3, tr };
 };
+
+/** How something comes in and goes out: In and Out each on or off, with a choice of transition (and a slide's side). */
+export function TransitionFields({ c, up, choices = TRANSITIONS, title = 'Transition' }) {
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small" style={{ fontWeight: 600 }}>{title}</span>
+      <div className="row wrap" style={{ gap: '8px 20px', alignItems: 'start' }}>
+        {[['In', LogIn, trIn(c), 'transitionIn'], ['Out', LogOut, trOut(c), 'transitionOut']].map(([name, Icon, cur, key]) => {
+          const on = cur !== 'none';
+          const isSlide = cur.startsWith('slide');
+          return (
+            <div key={key} className="row wrap card-tr" style={{ gap: 8 }}>
+              <Toggle checked={on} onChange={(e) => up({ [key]: e.target.checked ? 'fade' : 'none' })} icon={Icon} label={name} small />
+              {on && <div className="seg" role="group" aria-label={`Transition ${name.toLowerCase()}`}>{choices.map(([k, l]) => <button key={k} className={(k === 'slide' ? isSlide : cur === k) ? 'on' : ''} onClick={() => up({ [key]: k === 'slide' ? 'slide-up' : k })}>{l}</button>)}</div>}
+              {on && isSlide && <div className="seg" role="group" aria-label={`Slide ${name.toLowerCase()} ${name === 'In' ? 'from' : 'toward'}`}>{SLIDES.map(([k, l]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => up({ [key]: k })}>{l}</button>)}</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** A card's (or shape's) fill: solid, pattern, gradient, mesh or moving, its colors and how dark. types: the choices offered; children go above the colors. */
+export function BackgroundFields({ c, upBg, brand, types = BG_TYPES, children }) {
+  const cols = colorsOf(c, brand);
+  const type = c.bg?.type || 'mesh';
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="seg" role="group" aria-label="Background">{types.map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} onClick={() => upBg({ type: k })}>{l}</button>)}</div>
+      {type === 'motion' && <div className="look-grid" role="group" aria-label="Motion">{MOTIONS.map(([k, l]) => <button key={k} className={`pill-choice ${(c.bg?.motion || 'drift') === k ? 'on' : ''}`} onClick={() => upBg({ motion: k })}>{l}</button>)}</div>}
+      {(type === 'pattern' || (type === 'motion' && c.bg?.motion === 'scroll')) && (
+        <div className="row wrap" style={{ gap: 10 }}>
+          <div className="seg" role="group" aria-label="Pattern">{PATTERNS.map(([k, l]) => <button key={k} className={(c.bg?.pattern || 'dots') === k ? 'on' : ''} onClick={() => upBg({ pattern: k })}>{l}</button>)}</div>
+          <label className="field small grow" style={{ minWidth: 140 }}>Pattern size · {Math.round((c.bg?.scale || 1) * 100)}%<input type="range" min="0.5" max="2.5" step="0.1" value={c.bg?.scale || 1} onChange={(e) => upBg({ scale: Number(e.target.value) })} /></label>
+        </div>
+      )}
+      {type === 'motion' && <label className="field small" style={{ maxWidth: 320 }}>Speed · {(c.bg?.speed || 1).toFixed(2).replace(/\.?0+$/, '')}×<input type="range" min="0.25" max="3" step="0.25" value={c.bg?.speed || 1} onChange={(e) => upBg({ speed: Number(e.target.value) })} /></label>}
+      {children}
+      <div className="row wrap" style={{ gap: 10 }}>
+        {(type === 'solid' || type === 'frosted' ? [0] : type === 'gradient' || type === 'pattern' ? [0, 1] : [0, 1, 2]).map((i) => (
+          <ColorField key={i} value={cols[i]} swatches={brand || []} onChange={(v) => { const next = [...cols]; next[i] = v; upBg({ colors: next }); }} />
+        ))}
+        <label className="field small grow" style={{ minWidth: 140 }}>Darken · {Math.round((c.bg?.dim ?? 0.15) * 100)}%<input type="range" min="0" max="0.6" step="0.05" value={c.bg?.dim ?? 0.15} onChange={(e) => upBg({ dim: Number(e.target.value) })} /></label>
+      </div>
+    </div>
+  );
+}
 
 /** The live preview of whichever card is showing. */
 export function CardPreview({ cards, outTime, keep, capWords, theme, font, frameWidth, playing, brand }) {
@@ -127,8 +175,6 @@ export function CardsPanel({ clip, set, now, len, brand, theme }) {
       </div>
       {list.map((c, ci) => {
         const open = shown === c.id;
-        const cols = colorsOf(c, brand);
-        const type = c.bg?.type || 'mesh';
         return (
           <div key={c.id} className="card-row stack" style={{ gap: 10 }}>
             <div className="row wrap" style={{ gap: 6 }}>
@@ -172,42 +218,9 @@ export function CardsPanel({ clip, set, now, len, brand, theme }) {
               <input className="input grow" style={{ minWidth: 160 }} value={c.label || ''} placeholder="Reference or label, like Luke 22:19" onChange={(e) => up(c.id, { label: e.target.value })} />
               {c.label?.trim() && <div className="seg" role="group" aria-label="Label place">{[['top', 'Above'], ['bottom', 'Below']].map(([k, l]) => <button key={k} className={(c.labelPos || 'bottom') === k ? 'on' : ''} onClick={() => up(c.id, { labelPos: k })}>{l}</button>)}</div>}
             </div>
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="small" style={{ fontWeight: 600 }}>Transition</span>
-              <div className="row wrap" style={{ gap: '8px 20px', alignItems: 'start' }}>
-              {[['In', LogIn, trIn(c), 'transitionIn'], ['Out', LogOut, trOut(c), 'transitionOut']].map(([name, Icon, cur, key]) => {
-                const on = cur !== 'none';
-                const isSlide = cur.startsWith('slide');
-                return (
-                  <div key={key} className="row wrap card-tr" style={{ gap: 8 }}>
-                    <Toggle checked={on} onChange={(e) => up(c.id, { [key]: e.target.checked ? 'fade' : 'none' })} icon={Icon} label={name} small />
-                    {on && <div className="seg" role="group" aria-label={`Transition ${name.toLowerCase()}`}>{TRANSITIONS.map(([k, l]) => <button key={k} className={(k === 'slide' ? isSlide : cur === k) ? 'on' : ''} onClick={() => up(c.id, { [key]: k === 'slide' ? 'slide-up' : k })}>{l}</button>)}</div>}
-                    {on && isSlide && <div className="seg" role="group" aria-label={`Slide ${name.toLowerCase()} ${name === 'In' ? 'from' : 'toward'}`}>{SLIDES.map(([k, l]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => up(c.id, { [key]: k })}>{l}</button>)}</div>}
-                  </div>
-                );
-              })}
-              </div>
-            </div>
+            <TransitionFields c={c} up={(p) => up(c.id, p)} />
             </>)}
-            {tabs[c.id] === 'bg' && (
-            <div className="stack" style={{ gap: 8 }}>
-              <div className="seg" role="group" aria-label="Background">{BG_TYPES.map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} onClick={() => upBg(c, { type: k })}>{l}</button>)}</div>
-              {type === 'motion' && <div className="look-grid" role="group" aria-label="Motion">{MOTIONS.map(([k, l]) => <button key={k} className={`pill-choice ${(c.bg?.motion || 'drift') === k ? 'on' : ''}`} onClick={() => upBg(c, { motion: k })}>{l}</button>)}</div>}
-              {(type === 'pattern' || (type === 'motion' && c.bg?.motion === 'scroll')) && (
-                <div className="row wrap" style={{ gap: 10 }}>
-                  <div className="seg" role="group" aria-label="Pattern">{PATTERNS.map(([k, l]) => <button key={k} className={(c.bg?.pattern || 'dots') === k ? 'on' : ''} onClick={() => upBg(c, { pattern: k })}>{l}</button>)}</div>
-                  <label className="field small grow" style={{ minWidth: 140 }}>Pattern size · {Math.round((c.bg?.scale || 1) * 100)}%<input type="range" min="0.5" max="2.5" step="0.1" value={c.bg?.scale || 1} onChange={(e) => upBg(c, { scale: Number(e.target.value) })} /></label>
-                </div>
-              )}
-              {type === 'motion' && <label className="field small" style={{ maxWidth: 320 }}>Speed · {(c.bg?.speed || 1).toFixed(2).replace(/\.?0+$/, '')}×<input type="range" min="0.25" max="3" step="0.25" value={c.bg?.speed || 1} onChange={(e) => upBg(c, { speed: Number(e.target.value) })} /></label>}
-              <div className="row wrap" style={{ gap: 10 }}>
-                {(type === 'solid' ? [0] : type === 'gradient' || type === 'pattern' ? [0, 1] : [0, 1, 2]).map((i) => (
-                  <ColorField key={i} value={cols[i]} swatches={brand || []} onChange={(v) => { const next = [...cols]; next[i] = v; upBg(c, { colors: next }); }} />
-                ))}
-                <label className="field small grow" style={{ minWidth: 140 }}>Darken · {Math.round((c.bg?.dim ?? 0.15) * 100)}%<input type="range" min="0" max="0.6" step="0.05" value={c.bg?.dim ?? 0.15} onChange={(e) => upBg(c, { dim: Number(e.target.value) })} /></label>
-              </div>
-            </div>
-            )}
+            {tabs[c.id] === 'bg' && <BackgroundFields c={c} upBg={(p) => upBg(c, p)} brand={brand} />}
             {tabs[c.id] === 'layout' && (() => {
               const lay = cardLayout(c);
               return (

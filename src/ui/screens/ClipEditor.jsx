@@ -17,6 +17,7 @@ import Popover from '../components/Popover.jsx';
 import { useChurchEvents } from '../components/ChurchEvents.jsx';
 import { LOOKS, hasLook, lookFilter } from '../studioLook.js';
 import { CardPreview, CardsPanel } from '../components/ClipCards.jsx';
+import { GraphicsPanel, GraphicsPreview, openGraphic } from '../components/ClipGraphics.jsx';
 
 const FILLERS = new Set(['um', 'uh', 'uhm', 'umm', 'er', 'erm', 'ah']);
 const STUMBLE = new Set(['i', 'a', 'the', 'and', 'that', 'it', 'to', 'or', 'we', 'you', 'is', 'in', 'of', 'so', 'but', 'he', 'they', 'this', 'what', 'if', 'for', 'on', 'my', 'was', "it's", "i'm", "we're", "you're", "that's"]);
@@ -178,6 +179,7 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
   const [offerLast, setOfferLast] = useState(false);
   const [hints, setHints] = useState(null);
   const [libPick, setLibPick] = useState(null); // 'overlay' | 'endCard'
+  const [gfxOpen, setGfxOpen] = useState(null); // the on-screen graphic whose settings are open (null: the newest)
   const drag = useRef(null);
 
   // Caption theme being edited live for this clip.
@@ -384,6 +386,12 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
   // The full shot, sized up by the zoom and shifted so the zoomed part fills the frame.
   const shotZ = zoomTarget === 'shot' ? zz : 1;
   const fullW = (wide ? FW : VW) * shotZ; const fullH = FH * shotZ;
+  // On-screen graphics in the preview. While the Graphics tab is open, the open one shows in full and can be dragged.
+  const gfxProps = {
+    graphics: clip.graphics, outTime, frameW: FW, frameH: FH, playing, brand: config.brandColors || [],
+    editId: tab === 'gfx' ? openGraphic(clip.graphics, gfxOpen) : null,
+    onPlace: (id, p, opts) => h.set((c) => ({ ...c, graphics: (c.graphics || []).map((g) => (g.id === id ? { ...g, ...p } : g)) }), opts),
+  };
   const zox = zoomTarget === 'shot' ? (zcx - 1 / (2 * zz)) * fullW : 0; const zoy = zoomTarget === 'shot' ? (zcy - 1 / (2 * zz)) * fullH : 0;
   // Dragging moves the picture: how far one pixel on screen moves the zoomed part, as a share of the shot.
   const panX = zoomTarget === 'bg' ? spanW / FW : 1 / fullW; const panY = zoomTarget === 'bg' ? spanH / FH : 1 / fullH;
@@ -490,7 +498,7 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
     video: { title: 'Set the video look back to the original', run: () => set({ look: null }) },
     sound: { title: "Set the sound back to the sermon's setting", run: () => set({ audioCleanup: undefined }) },
     popups: { title: 'Remove all pop-ups', confirm: true, run: () => set({ popups: [] }) },
-    gfx: { title: 'Remove the full-screen cards, logo, intro and end cards', confirm: true, run: () => set({ cards: [], overlay: null, introCard: null, endCard: null }) },
+    gfx: { title: 'Remove the full-screen cards, on-screen graphics, logo, intro and end cards', confirm: true, run: () => set({ cards: [], graphics: [], overlay: null, introCard: null, endCard: null }) },
   };
   const revertPanel = (k) => {
     const r = REVERT[k];
@@ -634,11 +642,13 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
                 <i style={{ transform: `scaleX(${Math.min(1, Math.max(0, outTime / Math.max(outLen, 0.01)))})`, background: clip.progressBar.color || config.brandColors?.[1] || '#FFFFFF' }} />
               </div>
             )}
+            {clip.graphics?.length > 0 && <GraphicsPreview {...gfxProps} above={false} />}
             {themeDraft && (
               <CaptionOverlay theme={placed} font={font} hookFont={hookFont} words={clip.captions !== false ? capWords : []} t={rel} frameWidth={FW}
                 hook={clip.hideHook ? '' : clip.hook} showHook={!clip.hideHook && (outTime < (themeDraft.hookDuration ?? 3.5) || tab === 'text')}
                 editing={tab === 'text' ? 'hook' : tab === 'look' && clip.captions !== false ? 'captions' : null} onPlace={setPlaced} />
             )}
+            {clip.graphics?.length > 0 && <GraphicsPreview {...gfxProps} above />}
             {clip.cards?.length > 0 && <CardPreview cards={clip.cards} outTime={outTime} keep={keep} capWords={capWords} theme={placed} font={font} frameWidth={FW} playing={playing} brand={config.brandColors || []} />}
             {clip.overlay?.rel && (
               <img alt="" src={`/library/${clip.overlay.rel.split('/').map(encodeURIComponent).join('/')}`} style={{
@@ -758,6 +768,7 @@ export default function ClipEditor({ project, transcript, onTranscript, clipId, 
           {tab === 'gfx' && (
             <div className="stack" style={{ gap: 14 }}>
               <CardsPanel clip={clip} set={set} now={outTime} len={outLen} brand={config.brandColors || []} theme={placed} />
+              <GraphicsPanel clip={clip} set={set} now={outTime} len={outLen} brand={config.brandColors || []} openId={gfxOpen} setOpenId={setGfxOpen} />
               <div className="keycard">
                 <div className="row between"><strong>Logo in the corner</strong>
                   {clip.overlay?.rel ? <button className="btn ghost sm danger" onClick={() => set({ overlay: null })}>Remove</button> : <button className="btn sm" onClick={() => setLibPick('overlay')}>Pick a logo</button>}

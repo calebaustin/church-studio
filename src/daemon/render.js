@@ -152,6 +152,8 @@ export async function buildJob(project, clip, { preview = false, trackOnly = fal
       const lf = c.labelFont ? await fontFile(c.labelFont) : null;
       return lf?.file ? { ...c, labelFontFile: lf.file, labelFontStyle: lf.style, labelFontIndex: lf.index ?? null } : c;
     })),
+    // On-screen shapes (times are in the finished clip), below or above the captions.
+    graphics: Array.isArray(clip.graphics) ? clip.graphics.filter((g) => g.end > g.start && g.w > 0 && g.h > 0) : [],
     brandColors: (await loadConfig()).brandColors || [],
     lyric: { colors: (await loadConfig()).brandColors || [] },
   };

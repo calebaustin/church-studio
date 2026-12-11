@@ -2,6 +2,11 @@
 
 Every update keeps your sermons, designs, drafts and settings. Before a new version runs for the first time, Church Studio saves a backup of your settings.
 
+## 0.36.0 · December 11, 2026
+
+- **On-screen graphics.** In a clip's Graphics tab, add a box, pill or circle over part of the video for as long as you like, like a band that covers the slides beside the speaker. Fill it like a full-screen card (solid, gradient, pattern, mesh or moving) or with Frosted glass that blurs the video behind it. Add a border, round the corners, set the opacity, and pick how it comes in and goes out: fade, blur, slide, grow or wipe. Drag it in the preview to move it, or drag its corner to resize it.
+- **Graphics in front of or behind the captions.** Bring forward and Send backward move a graphic past other graphics and past the captions. The list shows the layers top to bottom, with the captions in their place.
+
 ## 0.35.2 · December 11, 2026
 
 - **Your video goes into YouTube's upload box.** Once you're in YouTube Studio, Church Studio knows you've picked the channel, even when the upload box opens over another Studio page. The video goes in as soon as the box opens, and the drag pill shows under the note in case it doesn't.

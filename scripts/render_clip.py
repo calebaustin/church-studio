@@ -654,8 +654,9 @@ class CardBackground:
     """A card's background: solid, gradient, pattern, mesh, or a slow moving one (drift, glow, bokeh).
     Drawn small and scaled up, so moving ones stay cheap and soft."""
 
-    def __init__(self, bg: dict, W: int, H: int, brand):
+    def __init__(self, bg: dict, W: int, H: int, brand, unit: int = None):
         bg = bg or {}
+        self.unit = unit or W  # patterns are sized to this width (the whole frame for a shape's fill)
         self.type = bg.get("type", "mesh")
         cols = [hex_bgr(c) for c in (bg.get("colors") or brand or ["#1F3A2E", "#2B7F5F", "#D9A441"])]
         while len(cols) < 3:
@@ -715,7 +716,7 @@ class CardBackground:
         out = cv2.resize(np.clip(base, 0, 255).astype(np.uint8), (self.W, self.H), interpolation=cv2.INTER_CUBIC)
         if self.type == "pattern" or (moving and self.motion == "scroll"):
             ov = out.copy()
-            step = max(12, int(self.W // 14 * self.pscale))
+            step = max(12, int(self.unit // 14 * self.pscale))
             col = tuple(int(v) for v in c1)
             # A scrolling pattern slides slowly on a diagonal; a still one sits put.
             off = int((t * step * 0.25) % (step * 2)) if moving else 0
@@ -871,6 +872,135 @@ class Cards:
                     img[:] = cv2.GaussianBlur(img, (k, k), 0)
                     card = cv2.GaussianBlur(card, (k, k), 0)
                 img[:] = cv2.addWeighted(card, ease, img, 1 - ease, 0)
+        return img
+
+
+# ---------------------------------------------------------------- on-screen graphics (shapes)
+
+def shape_mask(shape: str, w: int, h: int, r: float, inset: int = 0):
+    """A soft-edged mask (0..1) for a box with round corners (radius r), a pill or a circle, drawn 3x and scaled down."""
+    s = 3
+    m = np.zeros((h * s, w * s), np.uint8)
+    x0, y0, x1, y1 = inset * s, inset * s, (w - inset) * s - 1, (h - inset) * s - 1
+    if x1 > x0 and y1 > y0:
+        if shape == "circle":
+            cv2.ellipse(m, ((x0 + x1) // 2, (y0 + y1) // 2), ((x1 - x0) // 2, (y1 - y0) // 2), 0, 0, 360, 255, -1, cv2.LINE_AA)
+        else:
+            rr = int(min(r * s, (x1 - x0) / 2, (y1 - y0) / 2))
+            if rr <= 0:
+                cv2.rectangle(m, (x0, y0), (x1, y1), 255, -1)
+            else:
+                cv2.rectangle(m, (x0 + rr, y0), (x1 - rr, y1), 255, -1)
+                cv2.rectangle(m, (x0, y0 + rr), (x1, y1 - rr), 255, -1)
+                for cx, cy in ((x0 + rr, y0 + rr), (x1 - rr, y0 + rr), (x0 + rr, y1 - rr), (x1 - rr, y1 - rr)):
+                    cv2.circle(m, (cx, cy), rr, 255, -1, cv2.LINE_AA)
+    return cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+
+
+class Graphics:
+    """On-screen shapes for a while, like a band that covers the slides under the speaker: a box, pill or circle
+    filled like a card's background or with frosted glass over the video, with an optional border. Each sits
+    below or above the captions, in the order set in the editor (the list is drawn first to last).
+    Matched by GraphicsPreview in src/ui/components/ClipGraphics.jsx."""
+
+    def __init__(self, items, W, H, brand):
+        self.W, self.H = W, H
+        k = min(W, H) / 1080
+        self.k = k
+        self.items = []
+        for g in items or []:
+            try:
+                s, e = float(g.get("start", 0)), float(g.get("end", 0))
+                gx, gy, gw, gh = (float(g.get(n, d)) for n, d in (("x", 0.05), ("y", 0.6), ("w", 0.9), ("h", 0.3)))
+            except (TypeError, ValueError):
+                continue
+            if e <= s:
+                continue
+            w, h = max(4, int(round(gw * W))), max(4, int(round(gh * H)))
+            x, y = int(round(gx * W)), int(round(gy * H))
+            shape = g.get("shape") or "box"
+            r = min(w, h) / 2 if shape == "pill" else float(g.get("radius", 0) or 0) * min(w, h) / 2
+            mask = shape_mask(shape, w, h, r)
+            border = g.get("border") or {}
+            bw = int(round(float(border.get("width", 0) or 0) * k)) if border.get("on") else 0
+            ring = None
+            if bw > 0:
+                ring = np.clip(mask - shape_mask(shape, w, h, max(0.0, r - bw), inset=bw), 0, 1)
+            bg = g.get("bg") or {}
+            frosted = bg.get("type") == "frosted"
+            cols = bg.get("colors") or brand or ["#FFFFFF"]
+            legacy = g.get("transition", "fade")
+            self.items.append({
+                "s": s, "e": e, "box": (x, y, w, h), "mask": mask, "ring": ring,
+                "ring_col": hex_bgr(border.get("color") or "#FFFFFF"),
+                "opacity": max(0.0, min(1.0, float(g.get("opacity", 1) if g.get("opacity") is not None else 1))),
+                "above": bool(g.get("above")),
+                "tr": (g.get("transitionIn", legacy) or "none", g.get("transitionOut", legacy) or "none"),
+                "fill": None if frosted else CardBackground({"type": "solid", "dim": 0, **bg}, w, h, brand, unit=W),
+                "frosted": {"sigma": max(0.5, float(bg.get("blur", 0.5)) * 45 * k), "tint": max(0.0, min(1.0, float(bg.get("tint", 0.3)))),
+                            "color": hex_bgr(cols[0]), "dim": max(0.0, min(0.7, float(bg.get("dim", 0) or 0)))} if frosted else None,
+            })
+
+    def apply(self, img, t: float, above: bool):
+        W, H = self.W, self.H
+        for it in self.items:
+            s, e = it["s"], it["e"]
+            if it["above"] != above or t < s or t > e:
+                continue
+            entering = (t - s) < (e - t)
+            tr = it["tr"][0] if entering else it["tr"][1]
+            r = 1.0 if tr == "none" else max(0.0, min(1.0, ((t - s) if entering else (e - t)) / 0.45))
+            ease = 1 - (1 - r) ** 3
+            x, y, w, h = it["box"]
+            a = it["mask"] * it["opacity"]
+            col = None if it["frosted"] else it["fill"].frame(t - s).astype(np.float32)
+            ring = it["ring"]
+            dx = dy = 0
+            if ease < 1:
+                if tr.startswith("slide"):  # in from (or out toward) the frame's edge
+                    fx, fy = {"slide-left": (W - x, 0), "slide-right": (-(x + w), 0), "slide-up": (0, H - y), "slide-down": (0, -(y + h))}.get(tr, (0, H - y))
+                    dx, dy = int(fx * (1 - ease)), int(fy * (1 - ease))
+                elif tr == "grow":  # grows from its middle
+                    sc = 0.5 + 0.5 * ease
+                    nw, nh = max(2, int(w * sc)), max(2, int(h * sc))
+                    fit = lambda arr: None if arr is None else cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+                    a, col, ring = fit(a) * ease, fit(col), fit(ring)
+                    x, y, w, h = x + (w - nw) // 2, y + (h - nh) // 2, nw, nh
+                elif tr == "wipe":  # revealed left to right, and wiped away the same way
+                    a = a.copy()
+                    cut = int(w * ease)
+                    if entering:
+                        a[:, cut:] = 0
+                    else:
+                        a[:, :w - cut] = 0
+                elif tr == "blur":
+                    kk = int(1 + (1 - ease) * W / 30) | 1
+                    soft = lambda arr: None if arr is None else cv2.GaussianBlur(arr, (kk, kk), 0)
+                    a, col, ring = soft(a) * ease, soft(col), soft(ring)
+                else:  # fade
+                    a = a * ease
+            X0, Y0 = x + dx, y + dy
+            cx0, cy0, cx1, cy1 = max(0, X0), max(0, Y0), min(W, X0 + w), min(H, Y0 + h)
+            if cx1 <= cx0 or cy1 <= cy0:
+                continue
+            sl = (slice(cy0 - Y0, cy1 - Y0), slice(cx0 - X0, cx1 - X0))
+            roi = img[cy0:cy1, cx0:cx1].astype(np.float32)
+            fr = it["frosted"]
+            if fr:  # the picture behind, blurred and tinted (blurred with a margin so the edges stay soft)
+                m = int(fr["sigma"] * 2)
+                bx0, by0, bx1, by1 = max(0, cx0 - m), max(0, cy0 - m), min(W, cx1 + m), min(H, cy1 + m)
+                bl = cv2.GaussianBlur(img[by0:by1, bx0:bx1], (0, 0), fr["sigma"]).astype(np.float32)
+                c = bl[cy0 - by0:cy1 - by0, cx0 - bx0:cx1 - bx0]
+                c = c * (1 - fr["tint"]) + fr["color"] * fr["tint"]
+                if fr["dim"] > 0:
+                    c = c * (1 - fr["dim"])
+            else:
+                c = col[sl]
+            if ring is not None:
+                rc = ring[sl][..., None]
+                c = c * (1 - rc) + it["ring_col"] * rc
+            al = a[sl][..., None]
+            img[cy0:cy1, cx0:cx1] = (c * al + roi * (1 - al)).astype(np.uint8)
         return img
 
 
@@ -1141,6 +1271,7 @@ def main() -> None:
     blur_amt_bg = max(0.0, min(1.0, float((look or {}).get("blur", 0) or 0)))
     blur_w = blur_weights(W, H) if blur_amt_bg > 0.01 and mode in ("auto", "manual", "cues") else None
     cards = Cards(job.get("cards"), words, W, H, theme, (job.get("lyric") or {}).get("colors") or job.get("brandColors")) if job.get("cards") else None
+    gfx = Graphics(job.get("graphics"), W, H, job.get("brandColors")) if job.get("graphics") else None
     pops = Popups(job.get("popups"), W, H, theme, (job.get("lyric") or {}).get("colors", ["#D9A441"])[1] if len((job.get("lyric") or {}).get("colors", [])) > 1 else "#D9A441")
     dec = None if lyric else subprocess.Popen(
         [FFMPEG, "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an",
@@ -1230,9 +1361,13 @@ def main() -> None:
             if blur_w is not None:
                 img = apply_blur(img, blur_w, blur_amt_bg)
             t_out = written / fps
+            if gfx is not None:  # shapes that sit below the captions
+                gfx.apply(img, t_out, False)
             if caps:
                 for arr, x, y, op in caps.at(t_out):
                     blend(img, arr, x, y, op)
+            if gfx is not None:  # and the ones above them
+                gfx.apply(img, t_out, True)
             for arr, x, y, op in pops.at(t_out):
                 blend(img, arr, x, y, op)
             if overlay:
