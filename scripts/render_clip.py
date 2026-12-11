@@ -930,15 +930,20 @@ class Graphics:
             frosted = bg.get("type") == "frosted"
             cols = bg.get("colors") or brand or ["#FFFFFF"]
             legacy = g.get("transition", "fade")
+            fro = None
+            if frosted:
+                tint = max(0.0, min(1.0, float(bg.get("tint", 0.3))))
+                dim = max(0.0, min(0.7, float(bg.get("dim", 0) or 0)))
+                fro = {"sigma": max(0.5, float(bg.get("blur", 0.5)) * 45 * k), "keep": (1 - tint) * (1 - dim),
+                       "add": tuple(float(v) for v in hex_bgr(cols[0]) * tint * (1 - dim)) + (0.0,)}
             self.items.append({
                 "s": s, "e": e, "box": (x, y, w, h), "mask": mask, "ring": ring,
-                "ring_col": hex_bgr(border.get("color") or "#FFFFFF"),
+                "ring_col": tuple(int(v) for v in hex_bgr(border.get("color") or "#FFFFFF")),
                 "opacity": max(0.0, min(1.0, float(g.get("opacity", 1) if g.get("opacity") is not None else 1))),
                 "above": bool(g.get("above")),
                 "tr": (g.get("transitionIn", legacy) or "none", g.get("transitionOut", legacy) or "none"),
                 "fill": None if frosted else CardBackground({"type": "solid", "dim": 0, **bg}, w, h, brand, unit=W),
-                "frosted": {"sigma": max(0.5, float(bg.get("blur", 0.5)) * 45 * k), "tint": max(0.0, min(1.0, float(bg.get("tint", 0.3)))),
-                            "color": hex_bgr(cols[0]), "dim": max(0.0, min(0.7, float(bg.get("dim", 0) or 0)))} if frosted else None,
+                "frosted": fro,
             })
 
     def apply(self, img, t: float, above: bool):
@@ -953,7 +958,7 @@ class Graphics:
             ease = 1 - (1 - r) ** 3
             x, y, w, h = it["box"]
             a = it["mask"] * it["opacity"]
-            col = None if it["frosted"] else it["fill"].frame(t - s).astype(np.float32)
+            col = None if it["frosted"] else it["fill"].frame(t - s)
             ring = it["ring"]
             dx = dy = 0
             if ease < 1:
@@ -984,23 +989,29 @@ class Graphics:
             if cx1 <= cx0 or cy1 <= cy0:
                 continue
             sl = (slice(cy0 - Y0, cy1 - Y0), slice(cx0 - X0, cx1 - X0))
-            roi = img[cy0:cy1, cx0:cx1].astype(np.float32)
+            roi = img[cy0:cy1, cx0:cx1]
             fr = it["frosted"]
             if fr:  # the picture behind, blurred and tinted (blurred with a margin so the edges stay soft)
                 m = int(fr["sigma"] * 2)
                 bx0, by0, bx1, by1 = max(0, cx0 - m), max(0, cy0 - m), min(W, cx1 + m), min(H, cy1 + m)
-                bl = cv2.GaussianBlur(img[by0:by1, bx0:bx1], (0, 0), fr["sigma"]).astype(np.float32)
+                region = img[by0:by1, bx0:bx1]
+                # Blurred at a quarter size and scaled back up: looks the same for a soft blur, many times cheaper.
+                f = 4 if fr["sigma"] >= 8 else 1
+                if f > 1:
+                    small = cv2.resize(region, (max(1, region.shape[1] // f), max(1, region.shape[0] // f)), interpolation=cv2.INTER_AREA)
+                    bl = cv2.resize(cv2.GaussianBlur(small, (0, 0), fr["sigma"] / f), (region.shape[1], region.shape[0]), interpolation=cv2.INTER_LINEAR)
+                else:
+                    bl = cv2.GaussianBlur(region, (0, 0), fr["sigma"])
                 c = bl[cy0 - by0:cy1 - by0, cx0 - bx0:cx1 - bx0]
-                c = c * (1 - fr["tint"]) + fr["color"] * fr["tint"]
-                if fr["dim"] > 0:
-                    c = c * (1 - fr["dim"])
+                c = cv2.add(cv2.multiply(c, (fr["keep"],) * 3 + (0,)), fr["add"])  # tint and darken
             else:
-                c = col[sl]
+                c = np.ascontiguousarray(col[sl])
+            # Blended with OpenCV on 8-bit pictures: much quicker than the same sums in numpy.
             if ring is not None:
-                rc = ring[sl][..., None]
-                c = c * (1 - rc) + it["ring_col"] * rc
-            al = a[sl][..., None]
-            img[cy0:cy1, cx0:cx1] = (c * al + roi * (1 - al)).astype(np.uint8)
+                rc = np.ascontiguousarray(ring[sl])
+                c = cv2.blendLinear(np.full_like(c, it["ring_col"]), c, rc, 1 - rc)
+            al = np.ascontiguousarray(a[sl], dtype=np.float32)
+            img[cy0:cy1, cx0:cx1] = cv2.blendLinear(c, np.ascontiguousarray(roi), al, 1 - al)
         return img
 
 
