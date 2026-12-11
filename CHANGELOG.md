@@ -2,6 +2,10 @@
 
 Every update keeps your sermons, designs, drafts and settings. Before a new version runs for the first time, Church Studio saves a backup of your settings.
 
+## 0.35.1 · December 11, 2026
+
+- **Drag your video onto YouTube's upload box.** When you post through the YouTube (or TikTok, Instagram and others) page, a second pill under the note holds your video. If it doesn't go in by itself, drag the pill onto the upload box. If the automatic hand-off fails, clicking Select files now opens the normal file picker instead of doing nothing.
+
 ## 0.35.0 · December 4, 2026
 
 - **Text that shrinks to fit.** Turn on Shrink to fit its box for any text in Design. When the words run out of room, the text gets smaller to fit; it never grows past the size you set. Drag the box's bottom edge to give it more or less room. Exports look exactly the same.

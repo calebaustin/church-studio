@@ -216,16 +216,18 @@ function socialSession() {
   return ses;
 }
 const webWindows = new Map();
+const postFiles = new Map(); // web window id -> the video being posted there, for the drag pill
 function webWindow(key, url, title) {
   const open = webWindows.get(key);
   if (open && !open.isDestroyed()) { open.loadURL(url); open.show(); open.focus(); return open; }
   const w = new BrowserWindow({ width: 1100, height: 900, title, autoHideMenuBar: true,
-    webPreferences: { session: socialSession(), contextIsolation: true, sandbox: true } });
+    webPreferences: { session: socialSession(), contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'web-preload.cjs') } });
   // Sign-in pop-ups (Google, Facebook) open in the same remembered session, not in another browser.
   w.webContents.setWindowOpenHandler(({ url: u }) => (/^https:\/\//.test(u)
     ? { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 720, autoHideMenuBar: true, webPreferences: { session: socialSession(), contextIsolation: true, sandbox: true } } }
     : { action: 'deny' }));
-  w.on('closed', () => webWindows.delete(key));
+  const id = w.webContents.id;
+  w.on('closed', () => { webWindows.delete(key); postFiles.delete(id); });
   webWindows.set(key, w);
   w.loadURL(url);
   return w;
@@ -270,11 +272,19 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
   const copied = yt ? (title || String(caption).split('\n')[0] || '') : caption;
   if (copied) clipboard.writeText(copied);
   const w = webWindow(platform, yt ? 'https://www.youtube.com/channel_switcher?next=%2Fupload' : s.upload, `Post to ${s.name} · Church Studio`);
+  postFiles.set(w.webContents.id, file);
+  const fileName = path.basename(file);
   const dbg = w.webContents.debugger;
   try { if (!dbg.isAttached()) dbg.attach('1.3'); } catch { /* another tool attached: the file picker still works by hand */ }
   const isUpload = () => !yt || /(^https:\/\/studio\.youtube\.com\/.*upload)|(^https:\/\/www\.youtube\.com\/upload)/.test(w.webContents.getURL());
   let given = false; // the video goes in once per post, never twice
-  const give = async (backendNodeId) => { if (!isUpload()) return; try { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], backendNodeId }); given = true; } catch { /* the page moved on */ } };
+  const give = async (backendNodeId) => {
+    if (!isUpload()) return;
+    try { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], backendNodeId }); given = true; }
+    catch { // couldn't hand it over: let the next click open the normal file picker instead of doing nothing
+      try { await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }); } catch { /* fine */ }
+    }
+  };
   const intercept = async () => { try { await dbg.sendCommand('Page.enable'); await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: isUpload() }); } catch { /* fine */ } };
   dbg.removeAllListeners('message');
   dbg.on('message', (_ev, method, params) => { if (method === 'Page.fileChooserOpened' && params.backendNodeId) give(params.backendNodeId); });
@@ -289,12 +299,25 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
   };
   const show = () => {
     intercept();
-    const n = stage();
+    const n = { ...stage(), file: fileName };
+    n.drag = n.id === 'upload' || n.id === 'post';
     w.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: `(() => {
       const n = ${JSON.stringify(n)};
       const old = document.getElementById('cs-post-note');
       if (old && old.dataset.stage === n.id) return;
       if (old) old.remove();
+      document.getElementById('cs-post-file')?.remove();
+      // A second pill that holds the video: drag it onto the upload box if it didn't go in by itself.
+      if (n.drag && window.csPost) {
+        const f = document.createElement('div'); f.id = 'cs-post-file'; f.draggable = true;
+        f.title = 'Drag onto the upload box';
+        f.style.cssText = 'position:fixed;z-index:2147483647;top:58px;left:50%;transform:translateX(-50%);max-width:min(520px,92vw);display:flex;align-items:center;gap:8px;padding:7px 16px;border-radius:999px;background:#fff;color:#2B5F45;border:2px dashed #2B5F45;font:600 13px -apple-system,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.2);cursor:grab;user-select:none;-webkit-user-select:none';
+        const ic = document.createElement('span'); ic.textContent = '🎬'; ic.style.cssText = 'flex:none'; f.appendChild(ic);
+        const ft = document.createElement('span'); ft.textContent = 'Drag ' + n.file + ' to upload';
+        ft.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; f.appendChild(ft);
+        f.addEventListener('dragstart', (e) => { e.preventDefault(); window.csPost.drag(); });
+        document.documentElement.appendChild(f);
+      }
       const d = document.createElement('div'); d.id = 'cs-post-note'; d.dataset.stage = n.id;
       d.style.cssText = 'position:fixed;z-index:2147483647;top:12px;left:50%;transform:translateX(-50%);max-width:min(760px,92vw);display:flex;align-items:center;gap:10px;padding:8px 40px 8px 16px;border-radius:999px;background:#2B5F45;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25)';
       const t = document.createElement('span'); t.textContent = n.text; d.appendChild(t);
@@ -305,7 +328,7 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
       }
       const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Close');
       x.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#fff;font-size:18px;cursor:pointer';
-      x.onclick = () => d.remove(); d.appendChild(x); document.documentElement.appendChild(d);
+      x.onclick = () => { d.remove(); document.getElementById('cs-post-file')?.remove(); }; d.appendChild(x); document.documentElement.appendChild(d);
     })();` }]).catch(() => {});
     // Upload pages that already show a file box (YouTube, TikTok) get the video right away. On YouTube that
     // waits for the upload page, so it goes to the channel that was picked.
@@ -327,6 +350,13 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
 });
 /** Drag a clip or design out of Church Studio into any window: a browser, Finder, Mail, Messages. */
 ipcMain.on('start-drag', (e, file) => {
+  if (!file || !fs.existsSync(file)) return;
+  const icon = nativeImage.createFromPath(path.join(app.isPackaged ? process.resourcesPath : ROOT, 'assets', 'build', 'icon.png'));
+  e.sender.startDrag({ file, icon: icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 64, height: 64 }) });
+});
+/** The drag pill on a social site's upload page: drag out the video Church Studio picked for that window. */
+ipcMain.on('web-drag', (e) => {
+  const file = postFiles.get(e.sender.id);
   if (!file || !fs.existsSync(file)) return;
   const icon = nativeImage.createFromPath(path.join(app.isPackaged ? process.resourcesPath : ROOT, 'assets', 'build', 'icon.png'));
   e.sender.startDrag({ file, icon: icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 64, height: 64 }) });
