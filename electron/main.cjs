@@ -217,6 +217,7 @@ function socialSession() {
 }
 const webWindows = new Map();
 const postFiles = new Map(); // web window id -> the video being posted there, for the drag pill
+const postTimers = new Map(); // web window id -> the check that hands the video to the upload box
 function webWindow(key, url, title) {
   const open = webWindows.get(key);
   if (open && !open.isDestroyed()) { open.loadURL(url); open.show(); open.focus(); return open; }
@@ -227,7 +228,7 @@ function webWindow(key, url, title) {
     ? { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 720, autoHideMenuBar: true, webPreferences: { session: socialSession(), contextIsolation: true, sandbox: true } } }
     : { action: 'deny' }));
   const id = w.webContents.id;
-  w.on('closed', () => { webWindows.delete(key); postFiles.delete(id); });
+  w.on('closed', () => { webWindows.delete(key); postFiles.delete(id); clearInterval(postTimers.get(id)); postTimers.delete(id); });
   webWindows.set(key, w);
   w.loadURL(url);
   return w;
@@ -276,7 +277,9 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
   const fileName = path.basename(file);
   const dbg = w.webContents.debugger;
   try { if (!dbg.isAttached()) dbg.attach('1.3'); } catch { /* another tool attached: the file picker still works by hand */ }
-  const isUpload = () => !yt || /(^https:\/\/studio\.youtube\.com\/.*upload)|(^https:\/\/www\.youtube\.com\/upload)/.test(w.webContents.getURL());
+  // Studio belongs to one channel, so once the window is in Studio the channel is picked. Its upload box is a
+  // dialog over whatever Studio page is open, and the address doesn't always say "upload".
+  const isUpload = () => !yt || /^https:\/\/(studio\.youtube\.com\/|www\.youtube\.com\/upload)/.test(w.webContents.getURL());
   let given = false; // the video goes in once per post, never twice
   const give = async (backendNodeId) => {
     if (!isUpload()) return;
@@ -294,7 +297,7 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
     const url = w.webContents.getURL();
     if (yt && /accounts\.google\.com/.test(url)) return { id: 'signin', text: 'Church Studio: sign in with the Google account that manages your church’s channel.' };
     if (yt && !isUpload()) return { id: 'pick', text: 'Church Studio: pick the channel to post to, then upload. Nothing is posted yet.', button: 'Upload to this channel', go: 'https://www.youtube.com/upload' };
-    if (yt) return { id: 'upload', text: `Church Studio: your video goes in by itself.${copied ? ' The title is copied: click the Title box and press ⌘V.' : ''} Your channel’s usual description fills in on its own.` };
+    if (yt) return { id: 'upload', text: `Church Studio: your video goes in when the upload box opens. If it doesn’t, drag the pill below onto it.${copied ? ' The title is copied: click the Title box and press ⌘V.' : ''}` };
     return { id: 'post', text: `Church Studio: when ${s.name} asks for a file, your video goes in by itself.${caption ? ' The caption is copied: click the caption box and press ⌘V.' : ''}${title ? ` Title: ${title}` : ''}` };
   };
   const show = () => {
@@ -330,17 +333,33 @@ ipcMain.handle('web-post', async (_e, { platform, file, caption = '', title = ''
       x.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#fff;font-size:18px;cursor:pointer';
       x.onclick = () => { d.remove(); document.getElementById('cs-post-file')?.remove(); }; d.appendChild(x); document.documentElement.appendChild(d);
     })();` }]).catch(() => {});
-    // Upload pages that already show a file box (YouTube, TikTok) get the video right away. On YouTube that
-    // waits for the upload page, so it goes to the channel that was picked.
-    if (s.autoFile && isUpload() && !given) setTimeout(async () => {
-      if (!isUpload() || given) return;
-      try {
-        const { root } = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
-        const { nodeId } = await dbg.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
-        if (nodeId) { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], nodeId }); given = true; }
-      } catch { /* not there yet: the file picker hand-off covers it */ }
-    }, 2500);
   };
+  // Upload pages with a file box (YouTube, TikTok) get the video as soon as the box is on the page. The box can
+  // open later (YouTube Studio's Create › Upload) and sit inside the page's shadow DOM, so look every couple of
+  // seconds while this window is posting, and stop once the video is in, the window closes, or after 15 minutes.
+  const findAndGive = async () => {
+    if (given || !isUpload() || w.isDestroyed()) return;
+    try {
+      await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+      const { searchId, resultCount } = await dbg.sendCommand('DOM.performSearch', { query: 'input[type=file]', includeUserAgentShadowDOM: false });
+      try {
+        if (!resultCount) return;
+        const { nodeIds } = await dbg.sendCommand('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount });
+        for (const nodeId of nodeIds) {
+          try { await dbg.sendCommand('DOM.setFileInputFiles', { files: [file], nodeId }); given = true; break; } catch { /* try the next one */ }
+        }
+      } finally { dbg.sendCommand('DOM.discardSearchResults', { searchId }).catch(() => {}); }
+    } catch { /* page busy or moving on: try again next time */ }
+  };
+  clearInterval(postTimers.get(w.webContents.id));
+  if (s.autoFile) {
+    const started = Date.now();
+    const t = setInterval(() => {
+      if (w.isDestroyed() || given || Date.now() - started > 15 * 60e3) { clearInterval(t); return; }
+      show(); findAndGive();
+    }, 2000);
+    postTimers.set(w.webContents.id, t);
+  }
   w.webContents.removeAllListeners('did-finish-load');
   w.webContents.removeAllListeners('did-navigate-in-page');
   w.webContents.on('did-finish-load', show);

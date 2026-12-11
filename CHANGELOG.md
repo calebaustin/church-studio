@@ -2,6 +2,10 @@
 
 Every update keeps your sermons, designs, drafts and settings. Before a new version runs for the first time, Church Studio saves a backup of your settings.
 
+## 0.35.2 · December 11, 2026
+
+- **Your video goes into YouTube's upload box.** Once you're in YouTube Studio, Church Studio knows you've picked the channel, even when the upload box opens over another Studio page. The video goes in as soon as the box opens, and the drag pill shows under the note in case it doesn't.
+
 ## 0.35.1 · December 11, 2026
 
 - **Drag your video onto YouTube's upload box.** When you post through the YouTube (or TikTok, Instagram and others) page, a second pill under the note holds your video. If it doesn't go in by itself, drag the pill onto the upload box. If the automatic hand-off fails, clicking Select files now opens the normal file picker instead of doing nothing.
